@@ -1,0 +1,7 @@
+<library path="vegam_moveit_adapter">
+  <class name="vegam_moveit/AddVegamTimeParameterization"
+         type="vegam_moveit::AddVegamTimeParameterization"
+         base_class_type="planning_interface::PlanningResponseAdapter">
+    <description>Time a rest-to-rest joint path with Vegam and check it against the planning scene.</description>
+  </class>
+</library>

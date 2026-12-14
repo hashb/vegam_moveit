@@ -1,0 +1,9 @@
+# Merge these keys into the planning pipeline, e.g. config/ompl_planning.yaml.
+response_adapters:
+  - vegam_moveit/AddVegamTimeParameterization
+  - default_planning_response_adapters/ValidateSolution
+  - default_planning_response_adapters/DisplayMotionPath
+vegam:
+  sample_period: 0.004
+  blend_tolerance: 0.01
+  require_jerk_limits: false

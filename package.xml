@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>vegam_moveit</name>
+  <version>0.1.0</version>
+  <description>Vegam joint trajectory time parameterization for MoveIt 2.</description>
+  <maintainer email="chenna@outlook.com">Chenna Kautilya</maintainer>
+  <license>MIT</license>
+  <url type="repository">https://github.com/hashb/vegam_moveit</url>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>moveit_core</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>vegam</depend>
+  <exec_depend>moveit_ros_planning</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>geometric_shapes</test_depend>
+  <test_depend>moveit_ros_planning</test_depend>
+  <test_depend>moveit_planners_ompl</test_depend>
+  <test_depend>moveit_resources_panda_description</test_depend>
+  <test_depend>moveit_resources_panda_moveit_config</test_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
