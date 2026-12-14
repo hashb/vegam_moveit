@@ -51,6 +51,7 @@ response_adapters:
 vegam:
   sample_period: 0.004
   blend_tolerance: 0.01
+  max_blend_retries: 3
   require_jerk_limits: false
 ```
 
@@ -58,6 +59,17 @@ The adapter reads parameters at startup under the pipeline namespace, for
 example `ompl.vegam.sample_period`. Set the period in seconds to match your
 controller. The positive blend tolerance is per joint in radians or metres.
 It does not specify a Cartesian tolerance.
+
+If an interior sample collides, the adapter halves the blend tolerance,
+rebuilds the path from the original waypoints, recomputes timing and checks
+the new trajectory. It returns the first valid result. The default
+`max_blend_retries: 3` allows four attempts with tolerances of 0.01, 0.005,
+0.0025 and 0.00125. Set it to 0 to disable retries. Each retry adds planning
+and scene validation time.
+
+Invalid endpoints, paths with fewer than three distinct consecutive waypoints,
+solver errors and validation failures without a collision do not trigger
+retries. If all attempts collide, planning fails and the input stays unchanged.
 
 Set velocity and acceleration limits for every active joint in the robot
 model. To enable jerk limiting, also set `has_jerk_limits: true` and a positive

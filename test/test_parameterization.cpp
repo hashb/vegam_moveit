@@ -34,11 +34,17 @@ void setLimits(const moveit::core::RobotModelPtr& model, const std::string& name
   model->getJointModel(name)->setVariableBounds(name, b);
 }
 
+// Keep one ROS context across test iterations, including --gtest_repeat.
+class RosEnvironment : public testing::Environment {
+ public:
+  void SetUp() override { rclcpp::init(0, nullptr); }
+  void TearDown() override { rclcpp::shutdown(); }
+};
+[[maybe_unused]] auto* const ros_environment =
+    testing::AddGlobalTestEnvironment(new RosEnvironment);
+
 class Panda : public testing::Test {
  protected:
-  static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
-  static void TearDownTestSuite() { rclcpp::shutdown(); }
-
   void SetUp() override {
     model = moveit::core::loadTestingRobotModel("panda");
     ASSERT_TRUE(model);
@@ -132,6 +138,9 @@ TEST_F(Panda, RejectsInvalidInputs) {
   RobotTrajectory empty(model, group);
   EXPECT_THROW(parameterize(empty, req, *scene), std::invalid_argument);
   vegam_moveit::Options opts;
+  opts.max_blend_retries = -1;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.max_blend_retries = 0;
   opts.sample_period = 0;
   EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
   req.max_velocity_scaling_factor = 1.1;
@@ -172,6 +181,83 @@ TEST_F(Panda, RejectsCollidingTrajectory) {
                                          start.getGlobalLinkTransform("panda_link7"));
   ASSERT_TRUE(scene->isStateColliding(start, req.group_name));
   EXPECT_THROW(parameterize(*path, req, *scene), std::runtime_error);
+}
+
+TEST_F(Panda, RetriesBlendsAgainstWorldObstaclesUpToConfiguredLimit) {
+  // An XY stage follows an L. Small boxes block the 4 cm and 2 cm blends but
+  // leave the 1 cm blend and both original segments clear.
+  moveit::core::RobotModelBuilder builder("stage", "base");
+  builder.addChain("base->slide", "prismatic");
+  builder.addChain("slide->tool", "prismatic", {}, urdf::Vector3(0, 1, 0));
+  geometry_msgs::msg::Pose origin;
+  origin.orientation.w = 1;
+  builder.addCollisionBox("tool", {0.002, 0.002, 0.002}, origin);
+  builder.addGroupChain("base", "tool", "xy");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  for (const auto& name : robot->getVariableNames()) setLimits(robot, name, true);
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+  auto input = std::make_shared<RobotTrajectory>(robot, "xy");
+  req.group_name = "xy";
+  RobotState state(robot);
+  state.setToDefaultValues();
+  input->addSuffixWayPoint(state, 0);
+  state.setVariablePosition("base-slide-joint", 0.4);
+  input->addSuffixWayPoint(state, 0);
+  state.setVariablePosition("slide-tool-joint", 0.4);
+  input->addSuffixWayPoint(state, 0);
+
+  for (double offset : {0.04, 0.02}) {
+    Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+    pose.translation() = Eigen::Vector3d(0.4 - offset, offset, 0);
+    world->getWorldNonConst()->addToObject(
+        "obstacles", std::make_shared<shapes::Box>(0.006, 0.006, 0.006), pose);
+  }
+  ASSERT_TRUE(world->isPathValid(*input, "xy"));
+  vegam_moveit::Options options;
+  options.max_blend_retries = 0;
+  const auto expected = parameterize(*input, req, *world, options);
+  options.blend_tolerance = 0.04;
+  EXPECT_THROW(parameterize(*input, req, *world, options), std::runtime_error);
+
+  // Exercise parameter loading via the actual response adapter.
+  pluginlib::ClassLoader<Adapter> loader("moveit_core",
+                                         "planning_interface::PlanningResponseAdapter");
+  auto adapter = loader.createSharedInstance(kPlugin);
+  auto node = std::make_shared<rclcpp::Node>("vegam_retry_test");
+  node->declare_parameter("ompl.vegam.blend_tolerance", 0.04);
+  node->declare_parameter("ompl.vegam.max_blend_retries", 1);
+  adapter->initialize(node, "ompl");
+  planning_interface::MotionPlanResponse response;
+  response.trajectory = input;
+  adapter->adapt(world, req, response);
+  EXPECT_EQ(response.error_code.val, moveit::core::MoveItErrorCode::INVALID_MOTION_PLAN);
+  EXPECT_EQ(response.trajectory, input);
+  EXPECT_EQ(input->getWayPointCount(), 3u);
+  EXPECT_EQ(input->getDuration(), 0);
+
+  node->set_parameter(rclcpp::Parameter("ompl.vegam.max_blend_retries", 2));
+  adapter->initialize(node, "ompl");
+  adapter->adapt(world, req, response);
+  ASSERT_EQ(response.error_code.val, moveit::core::MoveItErrorCode::SUCCESS);
+  const auto& out = *response.trajectory;
+  EXPECT_TRUE(world->isPathValid(out, "xy"));
+  ASSERT_EQ(out.getWayPointCount(), expected->getWayPointCount());
+  EXPECT_DOUBLE_EQ(out.getDuration(), expected->getDuration());
+  for (std::size_t i = 0; i < out.getWayPointCount(); ++i) {
+    EXPECT_NEAR(out.getWayPoint(i).distance(expected->getWayPoint(i)), 0, 1e-10);
+  }
+}
+
+TEST_F(Panda, DoesNotRetryAnInteriorFeasibilityFailure) {
+  int starts = 0;
+  scene->setStateFeasibilityPredicate([&](const RobotState& state, bool) {
+    const double x = state.getVariablePosition("panda_joint1");
+    if (std::abs(x) < 1e-12) ++starts;
+    return x < 0.1 || x > 0.3;
+  });
+  EXPECT_THROW(parameterize(*path, req, *scene), std::runtime_error);
+  EXPECT_EQ(starts, 1);
 }
 
 TEST_F(Panda, EnforcesPathConstraints) {

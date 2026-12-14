@@ -6,4 +6,5 @@ response_adapters:
 vegam:
   sample_period: 0.004
   blend_tolerance: 0.01
+  max_blend_retries: 3
   require_jerk_limits: false

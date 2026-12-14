@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace vegam_moveit {
 namespace {
@@ -134,49 +135,32 @@ vegam::Vectors waypoints(const RobotTrajectory& input) {
   }
   return vegam::removeDuplicateWaypoints(points);
 }
-}  // namespace
 
-robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
-                                                  const MotionPlanRequest& req,
-                                                  const planning_scene::PlanningScene& scene,
-                                                  const Options& options) {
+void buildCandidate(const RobotTrajectory& input, const MotionPlanRequest& req,
+                    const vegam::Vectors& points, const vegam::LinearConstraintPtrs& constraints,
+                    double period, double tolerance, RobotTrajectory& output,
+                    RobotTrajectory& validation) {
   const auto* group = input.getGroup();
-  if (!group || !input.getWayPointCount() || input.getRobotModel() != scene.getRobotModel() ||
-      (!req.group_name.empty() && req.group_name != group->getName()))
-    throw std::invalid_argument("Missing trajectory or inconsistent robot model/planning group");
-  if (!std::isfinite(options.sample_period) || options.sample_period < 1e-9 ||
-      !std::isfinite(options.blend_tolerance) || options.blend_tolerance <= 0)
-    throw std::invalid_argument("Expected a sample period >= 1 ns and a positive blend tolerance");
-
-  if (!std::isfinite(req.max_cartesian_speed) || req.max_cartesian_speed > 0 ||
-      !req.trajectory_constraints.constraints.empty())
-    throw std::invalid_argument("Cartesian speed and trajectory constraints are unsupported");
-
-  const auto constraints = limits(*group, req, options.require_jerk_limits);
-  checkEndpoints(input, req);
-  const auto points = waypoints(input);
-  auto output = std::make_shared<RobotTrajectory>(input.getRobotModel(), group);
-  RobotTrajectory validation(input.getRobotModel(), group);
   RobotState state(input.getFirstWayPoint());
   state.zeroVelocities();
   state.zeroAccelerations();
 
   if (points.size() == 1) {
     // A stationary request still needs a valid controller interval.
-    output->addSuffixWayPoint(state, 0).addSuffixWayPoint(state, options.sample_period);
-    validation = *output;
+    output.addSuffixWayPoint(state, 0).addSuffixWayPoint(state, period);
+    validation = output;
   } else {
-    const auto path = vegam::PiecewisePolyPath::blendedWaypoints(points, options.blend_tolerance);
+    const auto path = vegam::PiecewisePolyPath::blendedWaypoints(points, tolerance);
     vegam::PlanOptions settings;
-    settings.cycle_time = options.sample_period;
+    settings.cycle_time = period;
     settings.enforcement.tolerance = 1e-9;
     const auto result = vegam::plan(path, constraints, settings);
     if (!result.ok()) throw std::runtime_error(result.message);
 
     // Check the actual polynomial between output samples too, even for slow controllers.
     // Use an integer subdivision to retain the original controller ticks.
-    const double subdivisions = std::max(2.0, std::ceil(options.sample_period / 0.005));
-    const double dt = options.sample_period / subdivisions;
+    const double subdivisions = std::max(2.0, std::ceil(period / 0.005));
+    const double dt = period / subdivisions;
     if (subdivisions > 100000 || result.trajectory->duration() / dt > 100000)
       throw std::invalid_argument("Motion exceeds the 100000-interval validation budget");
     vegam::Vector times;
@@ -194,14 +178,63 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
         throw std::runtime_error("Joint bounds violated on the blended path");
       validation.addSuffixWayPoint(state, i ? times[i] - times[i - 1] : 0);
       if (i % static_cast<Eigen::Index>(subdivisions) == 0 || i + 1 == times.size()) {
-        output->addSuffixWayPoint(validation.getLastWayPointPtr(), times[i] - previous);
+        output.addSuffixWayPoint(validation.getLastWayPointPtr(), times[i] - previous);
         previous = times[i];
       }
     }
   }
-  if (!scene.isPathValid(validation, req.path_constraints, req.goal_constraints, group->getName()))
-    throw std::runtime_error(
-        "Blended trajectory failed collision, feasibility or constraint checks");
-  return output;
+}
+}  // namespace
+
+robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
+                                                  const MotionPlanRequest& req,
+                                                  const planning_scene::PlanningScene& scene,
+                                                  const Options& options) {
+  const auto* group = input.getGroup();
+  if (!group || !input.getWayPointCount() || input.getRobotModel() != scene.getRobotModel() ||
+      (!req.group_name.empty() && req.group_name != group->getName()))
+    throw std::invalid_argument("Missing trajectory or inconsistent robot model/planning group");
+  if (options.max_blend_retries < 0)
+    throw std::invalid_argument("max_blend_retries must be nonnegative");
+  if (!std::isfinite(options.sample_period) || options.sample_period < 1e-9 ||
+      !std::isfinite(options.blend_tolerance) || options.blend_tolerance <= 0)
+    throw std::invalid_argument("Expected a sample period >= 1 ns and a positive blend tolerance");
+
+  if (!std::isfinite(req.max_cartesian_speed) || req.max_cartesian_speed > 0 ||
+      !req.trajectory_constraints.constraints.empty())
+    throw std::invalid_argument("Cartesian speed and trajectory constraints are unsupported");
+
+  const auto constraints = limits(*group, req, options.require_jerk_limits);
+  checkEndpoints(input, req);
+  const auto points = waypoints(input);
+  double tolerance = options.blend_tolerance;
+  for (std::int64_t retries = 0;; ++retries) {
+    // Always start from the planner's waypoints, never from a preceding blend.
+    auto output = std::make_shared<RobotTrajectory>(input.getRobotModel(), group);
+    RobotTrajectory validation(input.getRobotModel(), group);
+    buildCandidate(input, req, points, constraints, options.sample_period, tolerance, *output,
+                   validation);
+
+    std::vector<std::size_t> invalid;
+    if (scene.isPathValid(validation, req.path_constraints, req.goal_constraints, group->getName(),
+                          false, &invalid))
+      return output;
+
+    // MoveIt also reports feasibility and path/goal violations as invalid waypoints.
+    // Blending cannot move either endpoint or alter a path without a corner.
+    if (invalid.empty() || invalid.front() == 0 ||
+        invalid.back() + 1 == validation.getWayPointCount() || points.size() < 3)
+      throw std::runtime_error(
+          "Trajectory failed scene validation at a fixed endpoint or on an unblended path");
+    const bool collision = std::any_of(invalid.begin(), invalid.end(), [&](std::size_t i) {
+      return scene.isStateColliding(validation.getWayPoint(i), group->getName());
+    });
+    if (!collision)
+      throw std::runtime_error("Blended trajectory failed feasibility or constraint checks");
+    if (retries >= options.max_blend_retries || tolerance * 0.5 == 0)
+      throw std::runtime_error("Blended path still in collision after " + std::to_string(retries) +
+                               " retries");
+    tolerance *= 0.5;
+  }
 }
 }  // namespace vegam_moveit

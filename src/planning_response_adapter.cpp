@@ -20,6 +20,7 @@ class AddVegamTimeParameterization final : public planning_interface::PlanningRe
     };
     read("sample_period", options_.sample_period);
     read("blend_tolerance", options_.blend_tolerance);
+    read("max_blend_retries", options_.max_blend_retries);
     read("require_jerk_limits", options_.require_jerk_limits);
   }
 
