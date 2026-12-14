@@ -13,6 +13,15 @@ struct Options {
   double blend_tolerance = 0.01;       ///< Per-joint rounding tolerance in radians or metres.
   bool require_jerk_limits = false;    ///< Reject groups without jerk limits.
   std::int64_t max_blend_retries = 3;  ///< Extra attempts with halved blend tolerance.
+  /// Max joint-space step for pre-parameterization collision checking, as a fraction of the
+  /// group's maximum extent (matches OMPL's longest_valid_segment_fraction).
+  double longest_valid_segment_fraction = 0.01;
+  /// Optional cap on the joint-space collision-checking step (0 = unset, matches MoveIt's
+  /// max_solution_segment_length).
+  double max_solution_segment_length = 0.0;
+  /// Minimum states sampled along a non-stationary path for collision checking (matches
+  /// MoveIt's minimum_waypoint_count).
+  std::int64_t minimum_waypoint_count = 2;
 };
 
 /// Return a new timed trajectory. The input is unchanged, including on failure.

@@ -14,10 +14,17 @@ target_include_directories(vegam_moveit PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(vegam_moveit
   PUBLIC moveit_core::moveit_planning_interface moveit_core::moveit_planning_scene
+         moveit_core::moveit_robot_trajectory
   PRIVATE vegam::vegam)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(vegam_moveit PRIVATE -Wall -Wextra)
+endif()
 
 add_library(vegam_moveit_adapter SHARED src/planning_response_adapter.cpp)
 target_link_libraries(vegam_moveit_adapter PRIVATE vegam_moveit pluginlib::pluginlib rclcpp::rclcpp)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(vegam_moveit_adapter PRIVATE -Wall -Wextra)
+endif()
 pluginlib_export_plugin_description_file(moveit_core vegam_plugins.xml)
 
 install(TARGETS vegam_moveit EXPORT export_vegam_moveit LIBRARY DESTINATION lib)

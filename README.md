@@ -1,47 +1,42 @@
 # vegam_moveit
 
-Use [Vegam](https://github.com/hashb/vegam) to time a joint path in MoveIt 2.
-This ROS 2 Jazzy response adapter runs after a planner such as OMPL. It rounds
-corners, computes rest-to-rest motion and returns positions, velocities and
-accelerations at the controller period.
+MoveIt 2 (ROS 2 Jazzy) response adapter and C++ library for joint trajectory
+time parameterization with [Vegam](https://github.com/hashb/vegam).
 
-- **All active joints have jerk limits** — Vegam uses TOPPRA3.
-- **No active joint has a jerk limit** — Vegam uses TOPPRA. Set
-  `require_jerk_limits: true` to reject this case.
-- **Only some joints have jerk limits** — planning fails so configured limits
-  cannot be silently dropped.
+`vegam_moveit/AddVegamTimeParameterization` drops into a MoveIt planning
+pipeline after a geometric planner such as OMPL. It rounds polyline corners
+with C2 blends, validates the blended path against the planning scene, and
+computes a rest-to-rest trajectory sampled at your controller period.
 
-## Build
+If every active joint in the group has jerk limits configured in
+`joint_limits.yaml`, Vegam runs TOPPRA3. If none do, it falls back to TOPPRA
+(set `require_jerk_limits: true` to reject that). Partial jerk limits fail
+planning rather than silently ignoring configured bounds.
 
-Use Ubuntu 24.04 with ROS 2 Jazzy, colcon and rosdep. You need the C++17
-Vegam source package that exports `vegam::vegam` and provides
-`<vegam/planner.hpp>`. Until that version is published in
-[`hashb/vegam`](https://github.com/hashb/vegam), use a local checkout that
-contains both `package.xml` and `include/vegam/planner.hpp`.
+## Building
 
-Run these commands in Bash, replacing the source path with your checkout.
+Requires ROS 2 Jazzy and a C++17 checkout of [Vegam](https://github.com/hashb/vegam)
+that ships `package.xml` and exports `vegam::vegam` (symlink your local
+checkout into `src/vegam` until that branch is merged upstream):
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-mkdir -p ~/vegam_ws/src
-cd ~/vegam_ws
-ln -s /absolute/path/to/vegam src/vegam
+mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
+ln -s /path/to/vegam src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --packages-up-to vegam_moveit --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
-ros2 pkg prefix vegam_moveit
 ```
 
-## Enable the adapter
+## MoveIt configuration
 
-Merge [config/vegam.yaml](config/vegam.yaml) into the OMPL pipeline settings
-in your robot's MoveIt config package (typically `config/ompl_planning.yaml`).
-Keep the planner and request adapters. Replace the time parameterization and
-Ruckig smoothing entries in `response_adapters` with the Vegam entry. Keep
-validation after Vegam.
+Merge [config/vegam.yaml](config/vegam.yaml) into your MoveIt config's pipeline
+file (usually `config/ompl_planning.yaml`), replacing
+`AddTimeOptimalParameterization` and any Ruckig smoothing entry in
+`response_adapters` while keeping `ValidateSolution` after Vegam:
 
 ```yaml
 response_adapters:
@@ -55,74 +50,64 @@ vegam:
   require_jerk_limits: false
 ```
 
-The adapter reads parameters at startup under the pipeline namespace, for
-example `ompl.vegam.sample_period`. Set the period in seconds to match your
-controller. The positive blend tolerance is per joint in radians or metres.
-It does not specify a Cartesian tolerance.
+Parameters are read under `<pipeline_namespace>.vegam.*` (for example
+`ompl.vegam.sample_period`):
 
-If an interior sample collides, the adapter halves the blend tolerance,
-rebuilds the path from the original waypoints, recomputes timing and checks
-the new trajectory. It returns the first valid result. The default
-`max_blend_retries: 3` allows four attempts with tolerances of 0.01, 0.005,
-0.0025 and 0.00125. Set it to 0 to disable retries. Each retry adds planning
-and scene validation time.
+| Parameter | Default | Description |
+|---|---|---|
+| `sample_period` | `0.004` | Output controller period in seconds. |
+| `blend_tolerance` | `0.01` | Per-joint corner rounding tolerance (rad or m, not Cartesian). |
+| `max_blend_retries` | `3` | Extra attempts with halved `blend_tolerance` on interior blend collisions (`0` disables retries). |
+| `require_jerk_limits` | `false` | Reject groups without jerk limits instead of falling back to TOPPRA. |
+| `longest_valid_segment_fraction` | `0.01` | Max joint-space validation step as a fraction of the group's extent. If omitted under `vegam`, inherits `<ns>.<group>.longest_valid_segment_fraction` when set. |
+| `max_solution_segment_length` | `0.0` | Optional absolute cap on the joint-space validation step (`0` = unset; required for unbounded prismatic joints). |
+| `minimum_waypoint_count` | `2` | Minimum number of states sampled along a non-stationary path during pre-parameterization validation. |
 
-Invalid endpoints, paths with fewer than three distinct consecutive waypoints,
-solver errors and validation failures without a collision do not trigger
-retries. If all attempts collide, planning fails and the input stays unchanged.
+Every active joint needs finite velocity and acceleration limits in the robot
+model. To enable TOPPRA3, also set `has_jerk_limits: true` and a positive
+`max_jerk` for every active joint in `config/joint_limits.yaml`. Request
+scaling factors (`max_velocity_scaling_factor`,
+`max_acceleration_scaling_factor`) follow MoveIt's convention where `0` means
+full scale and values outside `[0, 1]` are rejected.
 
-Set velocity and acceleration limits for every active joint in the robot
-model. To enable jerk limiting, also set `has_jerk_limits: true` and a positive
-`max_jerk` for each joint in `config/joint_limits.yaml`. Use the robot's own
-limits. Request scaling factors apply to velocity and acceleration respectively.
-Zero means full scale, and values outside [0, 1] are rejected.
+## Corner blending and collision checking
 
-Rebuild and source your MoveIt configuration package if needed, then restart
-`move_group` from a shell with the overlay sourced. Select OMPL and use **Plan**
-in RViz. Look for `Vegam time parameterization` in the planning log.
+Because corner rounding moves the path slightly off the planner's polyline,
+the geometric path is validated against the `PlanningScene` before running
+Vegam:
 
-## Supported motions and validation
+1. Continuous joints are unwound, exact duplicate waypoints are removed, and
+   `vegam::PiecewisePolyPath::blendedWaypoints` rounds the polyline corners.
+2. The blended path is densely sampled in joint space at the collision-checking
+   resolution (`longest_valid_segment_fraction`, `max_solution_segment_length`,
+   and `minimum_waypoint_count`), matching how MoveIt's
+   `ModelBasedPlanningContext::interpolateSolution()` spaces motion checks,
+   while also keeping every breakpoint, blend midpoint, and original waypoint
+   position.
+3. `PlanningScene::isPathValid` checks collisions, state feasibility, path
+   constraints, and goal constraints on those samples.
+4. If an interior sample on a blended path collides, `blend_tolerance` is
+   halved and the path is rebuilt from the original waypoints without paying
+   for a Vegam solve on the colliding candidate. Endpoint failures, unblended
+   or collinear paths, and non-collision failures fail immediately.
+5. Once a collision-free path is found, Vegam runs once and the controller-rate
+   output is checked against joint limits and `PlanningScene::isPathValid`.
 
-Use untimed, rest-to-rest paths for groups of single-variable revolute or
-prismatic joints. The adapter unwraps continuous joints, removes duplicate
-positions and turns a stationary path into a one-period hold. Existing timing
-and intermediate derivatives are replaced. A repeated waypoint does not
-request a dwell.
+## Scope and limitations
 
-Nonzero endpoint velocities (above 1e-6 in joint units per second), moving
-joints outside the group, groups with mimic or multi-DOF joints, positive
-`max_cartesian_speed` requests and `trajectory_constraints` are unsupported.
-The adapter retains the input trajectory and reports a planning error if it
-cannot produce a valid result.
-
-Corner blending can change the collision-free path returned by the planner.
-The adapter checks joint limits, collisions, feasibility and path constraints
-at output times and between samples, with a validation interval no larger
-than half the output period or 5 ms, whichever is smaller. It also checks
-the final state against the requested goals. Motions exceeding 100,000
-validation intervals are rejected.
-
-These are sampled checks. They cannot prove continuous collision avoidance
-or guarantee that a controller's own interpolation preserves the same limits.
-Verify the trajectory and controller behavior in simulation before hardware use.
-
-## Tests
-
-```bash
-cd ~/vegam_ws
-source install/setup.bash
-colcon test --packages-select vegam_moveit --return-code-on-test-failure
-colcon test-result --verbose
-```
-
-The tests run without a physical robot or RViz. They load the plugin through
-MoveIt, plan for a Panda arm with OMPL and run the standard `ValidateSolution`
-adapter. Separate cases exercise both solvers, continuous joints, scaling,
-collision rejection, intermediate feasibility and failure handling.
+- Rest-to-rest motions for groups of single-DOF revolute or prismatic joints
+  (no mimic, passive, or multi-DOF joints).
+- Nonzero endpoint velocities (`> 1e-6`), moving joints outside the planning
+  group, `max_cartesian_speed > 0`, and `trajectory_constraints` are rejected.
+- Existing timestamps and intermediate derivatives are overwritten; repeated
+  waypoints do not add dwells, and a stationary path becomes a one-period hold.
+- Paths requiring more than 100,000 validation or output intervals are
+  rejected. On any failure the input trajectory is left untouched.
 
 ## C++ API
 
-Applications with their own planning pipeline can link the exported library.
+Link against `vegam_moveit::vegam_moveit` to call the parameterizer directly
+outside a `PlanningPipeline`:
 
 ```cmake
 find_package(vegam_moveit REQUIRED)
@@ -132,14 +117,23 @@ target_link_libraries(my_node PRIVATE vegam_moveit::vegam_moveit)
 ```cpp
 #include <vegam_moveit/time_parameterization.hpp>
 
-// input is a RobotTrajectory, request a MotionPlanRequest and scene a PlanningScene.
 vegam_moveit::Options options;
 options.require_jerk_limits = true;
 auto timed = vegam_moveit::parameterize(input, request, scene, options);
 ```
 
-The function returns a new trajectory and throws on failure. The plugin
-converts exceptions to `INVALID_MOTION_PLAN` and logs the diagnostic.
+`parameterize()` returns a new `RobotTrajectory` and throws on invalid input,
+solver failure, or failed scene validation. The response adapter catches
+exceptions, logs the message, and sets `INVALID_MOTION_PLAN`.
+
+## Tests
+
+```bash
+cd ~/vegam_ws
+source install/setup.bash
+colcon test --packages-select vegam_moveit --return-code-on-test-failure
+colcon test-result --verbose
+```
 
 ## License
 

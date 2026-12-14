@@ -12,6 +12,8 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <cmath>
+#include <limits>
+#include <vector>
 
 namespace {
 using moveit::core::RobotState;
@@ -143,6 +145,20 @@ TEST_F(Panda, RejectsInvalidInputs) {
   opts.max_blend_retries = 0;
   opts.sample_period = 0;
   EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.sample_period = 0.004;
+  opts.longest_valid_segment_fraction = 0;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.longest_valid_segment_fraction = 1.5;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.longest_valid_segment_fraction = 0.01;
+  opts.max_solution_segment_length = -0.1;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.max_solution_segment_length = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.max_solution_segment_length = 0;
+  opts.minimum_waypoint_count = -1;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.minimum_waypoint_count = 2;
   req.max_velocity_scaling_factor = 1.1;
   EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
   req.max_velocity_scaling_factor = 1;
@@ -273,6 +289,7 @@ TEST_F(Panda, RejectsInvalidGoalsAndIntermediateStates) {
   req.goal_constraints.clear();
   vegam_moveit::Options options;
   options.sample_period = 0.1;
+  options.max_solution_segment_length = 0.01;
   auto sparse = parameterize(*path, req, *scene, options);
   const double lower = sparse->getWayPoint(2).getVariablePosition("panda_joint1");
   const double upper = sparse->getWayPoint(3).getVariablePosition("panda_joint1");
@@ -283,6 +300,280 @@ TEST_F(Panda, RejectsInvalidGoalsAndIntermediateStates) {
   });
   ASSERT_TRUE(scene->isPathValid(*sparse, "panda_arm"));
   EXPECT_THROW(parameterize(*path, req, *scene, options), std::runtime_error);
+}
+
+TEST_F(Panda, SamplesPathAtCollisionResolutionBeforeParameterization) {
+  // Fast 1D stage with a coarse output period so output ticks skip across a small box
+  // on a straight segment, while pre-parameterization spatial sampling catches it.
+  moveit::core::RobotModelBuilder builder("rail", "base");
+  builder.addChain("base->cart", "prismatic");
+  geometry_msgs::msg::Pose origin;
+  origin.orientation.w = 1;
+  builder.addCollisionBox("cart", {0.002, 0.002, 0.002}, origin);
+  builder.addGroupChain("base", "cart", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto name = robot->getVariableNames().at(0);
+  auto bounds = robot->getVariableBounds(name);
+  bounds.position_bounded_ = true;
+  bounds.min_position_ = -1.0;
+  bounds.max_position_ = 1.0;
+  bounds.velocity_bounded_ = true;
+  bounds.min_velocity_ = -5.0;
+  bounds.max_velocity_ = 5.0;
+  bounds.acceleration_bounded_ = true;
+  bounds.min_acceleration_ = -20.0;
+  bounds.max_acceleration_ = 20.0;
+  bounds.jerk_bounded_ = true;
+  bounds.min_jerk_ = -200.0;
+  bounds.max_jerk_ = 200.0;
+  robot->getJointModel(name)->setVariableBounds(name, bounds);
+
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+  RobotTrajectory input(robot, "rail");
+  RobotState state(robot);
+  state.setToDefaultValues();
+  input.addSuffixWayPoint(state, 0);
+  state.setVariablePosition(name, 0.8);
+  input.addSuffixWayPoint(state, 0);
+  req.group_name = "rail";
+
+  vegam_moveit::Options options;
+  options.sample_period = 0.1;
+  options.longest_valid_segment_fraction = 0.01;  // 0.02 m on [-1, 1] extent
+
+  // Record the pre-parameterization samples and verify spacing matches longest_valid_segment.
+  std::vector<double> checked;
+  world->setStateFeasibilityPredicate([&](const RobotState& s, bool) {
+    checked.push_back(s.getVariablePosition(name));
+    return true;
+  });
+  auto sparse = parameterize(input, req, *world, options);
+  world->setStateFeasibilityPredicate({});
+
+  // Pre-parameterization checked 41 states (0.8 / 0.02 + 1) followed by sparse output ticks.
+  ASSERT_GE(checked.size(), 41u + sparse->getWayPointCount());
+  for (std::size_t i = 1; i < 41; ++i) {
+    EXPECT_LE(std::abs(checked[i] - checked[i - 1]), 0.02 + 1e-12);
+  }
+
+  // Place a box strictly between the first two large sparse output ticks.
+  std::size_t widest = 0;
+  double max_gap = 0;
+  for (std::size_t i = 1; i < sparse->getWayPointCount(); ++i) {
+    const double gap = std::abs(sparse->getWayPoint(i).getVariablePosition(name) -
+                                sparse->getWayPoint(i - 1).getVariablePosition(name));
+    if (gap > max_gap) {
+      max_gap = gap;
+      widest = i;
+    }
+  }
+  ASSERT_GT(max_gap, 0.1);
+  const double mid = 0.5 * (sparse->getWayPoint(widest - 1).getVariablePosition(name) +
+                            sparse->getWayPoint(widest).getVariablePosition(name));
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Eigen::Vector3d(mid, 0, 0);
+  world->getWorldNonConst()->addToObject(
+      "blocker", std::make_shared<shapes::Box>(0.024, 0.024, 0.024), pose);
+  ASSERT_TRUE(world->isPathValid(*sparse, "rail"));
+  EXPECT_THROW(parameterize(input, req, *world, options), std::runtime_error);
+
+  // minimum_waypoint_count forces dense sampling even with a coarse fraction.
+  world->getWorldNonConst()->removeObject("blocker");
+  options.longest_valid_segment_fraction = 1.0;
+  options.minimum_waypoint_count = 25;
+  checked.clear();
+  world->setStateFeasibilityPredicate([&](const RobotState& s, bool) {
+    checked.push_back(s.getVariablePosition(name));
+    return true;
+  });
+  auto out = parameterize(input, req, *world, options);
+  ASSERT_EQ(checked.size(), 25u + out->getWayPointCount());
+  for (std::size_t i = 1; i < 25; ++i) {
+    EXPECT_NEAR(checked[i] - checked[i - 1], 0.8 / 24.0, 1e-12);
+  }
+}
+
+TEST_F(Panda, AdapterInheritsGroupLongestValidSegmentFraction) {
+  moveit::core::RobotModelBuilder builder("rail", "base");
+  builder.addChain("base->cart", "prismatic");
+  geometry_msgs::msg::Pose origin;
+  origin.orientation.w = 1;
+  builder.addCollisionBox("cart", {0.002, 0.002, 0.002}, origin);
+  builder.addGroupChain("base", "cart", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto name = robot->getVariableNames().at(0);
+  setLimits(robot, name, true);
+  auto rail_bounds = robot->getVariableBounds(name);
+  rail_bounds.position_bounded_ = true;
+  rail_bounds.min_position_ = -1.0;
+  rail_bounds.max_position_ = 1.0;
+  robot->getJointModel(name)->setVariableBounds(name, rail_bounds);
+
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+  auto input = std::make_shared<RobotTrajectory>(robot, "rail");
+  RobotState state(robot);
+  state.setToDefaultValues();
+  input->addSuffixWayPoint(state, 0);
+  state.setVariablePosition(name, 0.4);
+  input->addSuffixWayPoint(state, 0);
+  req.group_name = "rail";
+
+  // 4 mm box at x = 0.05: group fraction 0.005 gives 0.01 m steps (hits x = 0.05 exactly),
+  // whereas an explicit vegam override of 0.5 gives 1.0 m steps and skips it.
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Eigen::Vector3d(0.05, 0, 0);
+  world->getWorldNonConst()->addToObject(
+      "pin", std::make_shared<shapes::Box>(0.004, 0.004, 0.004), pose);
+
+  pluginlib::ClassLoader<Adapter> loader("moveit_core",
+                                         "planning_interface::PlanningResponseAdapter");
+  auto adapter = loader.createSharedInstance(kPlugin);
+  auto node = std::make_shared<rclcpp::Node>("vegam_seg_fraction_test");
+  node->declare_parameter("ompl.vegam.sample_period", 0.2);
+  node->declare_parameter("ompl.rail.longest_valid_segment_fraction", 0.005);
+  adapter->initialize(node, "ompl");
+
+  planning_interface::MotionPlanResponse res;
+  res.trajectory = input;
+  adapter->adapt(world, req, res);
+  EXPECT_EQ(res.error_code.val, moveit::core::MoveItErrorCode::INVALID_MOTION_PLAN);
+
+  // Explicit vegam.longest_valid_segment_fraction overrides the group parameter.
+  node->set_parameter(rclcpp::Parameter("ompl.vegam.longest_valid_segment_fraction", 0.5));
+  adapter->initialize(node, "ompl");
+  res.trajectory = input;
+  adapter->adapt(world, req, res);
+  EXPECT_EQ(res.error_code.val, moveit::core::MoveItErrorCode::SUCCESS);
+}
+
+TEST_F(Panda, HandlesNearStationaryUnupdatedStateAndReversalBlend) {
+  // Near-stationary input (1e-15 apart) returns a valid 1-period hold.
+  RobotTrajectory tiny(model, group);
+  RobotState state = path->getFirstWayPoint();
+  tiny.addSuffixWayPoint(state, 0);
+  state.setVariablePosition("panda_joint1", state.getVariablePosition("panda_joint1") + 1e-15);
+  tiny.addSuffixWayPoint(state, 0);
+  auto hold = parameterize(tiny, req, *scene);
+  EXPECT_EQ(hold->getWayPointCount(), 2u);
+  EXPECT_DOUBLE_EQ(hold->getDuration(), 0.004);
+
+  // Stationary path whose input state was mutated without calling update() still checks collision.
+  const auto& valid_start = path->getFirstWayPoint();
+  RobotState moved = valid_start;
+  moved.setVariablePosition("panda_joint1", 0.4);
+  moved.update();
+  scene->getWorldNonConst()->addToObject("target_box",
+                                         std::make_shared<shapes::Box>(0.15, 0.15, 0.15),
+                                         moved.getGlobalLinkTransform("panda_link7"));
+  RobotState unupdated = valid_start;
+  unupdated.setVariablePosition("panda_joint1", 0.4);  // intentionally no update()
+  RobotTrajectory stationary_colliding(model, group);
+  stationary_colliding.addSuffixWayPoint(unupdated, 0);
+  EXPECT_THROW(parameterize(stationary_colliding, req, *scene), std::runtime_error);
+  scene->getWorldNonConst()->removeObject("target_box");
+
+  // 180-degree reversal blend where entry and exit positions coincide still samples the apex.
+  moveit::core::RobotModelBuilder builder("rail", "base");
+  builder.addChain("base->cart", "prismatic");
+  geometry_msgs::msg::Pose origin;
+  origin.orientation.w = 1;
+  builder.addCollisionBox("cart", {0.002, 0.002, 0.002}, origin);
+  builder.addGroupChain("base", "cart", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto name = robot->getVariableNames().at(0);
+  setLimits(robot, name, true);
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+  RobotTrajectory foldback(robot, "rail");
+  RobotState s(robot);
+  s.setToDefaultValues();
+  foldback.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(name, 0.4);
+  foldback.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(name, 0.0);
+  foldback.addSuffixWayPoint(s, 0);
+  req.group_name = "rail";
+
+  // Place a box at x = 0.39 (the exact blend apex for blend_tolerance = 0.01) to verify the
+  // reversal midpoint is sampled even when longest_valid_segment_fraction = 1.0.
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Eigen::Vector3d(0.39, 0, 0);
+  world->getWorldNonConst()->addToObject(
+      "endstop", std::make_shared<shapes::Box>(0.01, 0.01, 0.01), pose);
+  vegam_moveit::Options opts;
+  opts.sample_period = 0.2;
+  opts.longest_valid_segment_fraction = 1.0;  // coarse: only endpoints + blend midpoint sampled
+  opts.max_blend_retries = 0;
+  opts.blend_tolerance = 0.01;  // reversal apex is at 0.4 - 0.01 = 0.39!
+  EXPECT_THROW(parameterize(foldback, req, *world, opts), std::runtime_error);
+}
+
+TEST_F(Panda, RejectsUnboundedPrismaticWithoutSegmentCap) {
+  moveit::core::RobotModelBuilder builder("unbounded", "base");
+  builder.addChain("base->cart", "prismatic");
+  builder.addGroupChain("base", "cart", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto name = robot->getVariableNames().at(0);
+  setLimits(robot, name, true);
+  auto b = robot->getVariableBounds(name);
+  b.position_bounded_ = false;
+  b.min_position_ = -std::numeric_limits<double>::max();
+  b.max_position_ = std::numeric_limits<double>::max();
+  robot->getJointModel(name)->setVariableBounds(name, b);
+
+  planning_scene::PlanningScene world(robot);
+  RobotTrajectory input(robot, "rail");
+  RobotState s(robot);
+  s.setToDefaultValues();
+  input.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(name, 0.5);
+  input.addSuffixWayPoint(s, 0);
+  req.group_name = "rail";
+
+  vegam_moveit::Options opts;
+  EXPECT_THROW(parameterize(input, req, world, opts), std::invalid_argument);
+  opts.max_solution_segment_length = 0.05;
+  EXPECT_GT(parameterize(input, req, world, opts)->getDuration(), 0.0);
+}
+
+TEST_F(Panda, DoesNotRetryCollinearCollidingPath) {
+  moveit::core::RobotModelBuilder builder("rail", "base");
+  builder.addChain("base->cart", "prismatic");
+  geometry_msgs::msg::Pose origin;
+  origin.orientation.w = 1;
+  builder.addCollisionBox("cart", {0.01, 0.01, 0.01}, origin);
+  builder.addGroupChain("base", "cart", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto name = robot->getVariableNames().at(0);
+  setLimits(robot, name, true);
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+
+  // Three collinear waypoints: no corner blend exists, so collisions must not retry.
+  RobotTrajectory input(robot, "rail");
+  RobotState s(robot);
+  s.setToDefaultValues();
+  input.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(name, 0.2);
+  input.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(name, 0.4);
+  input.addSuffixWayPoint(s, 0);
+  req.group_name = "rail";
+
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = Eigen::Vector3d(0.2, 0, 0);
+  world->getWorldNonConst()->addToObject(
+      "wall", std::make_shared<shapes::Box>(0.02, 0.02, 0.02), pose);
+  int starts = 0;
+  world->setStateFeasibilityPredicate([&](const RobotState& st, bool) {
+    if (std::abs(st.getVariablePosition(name)) < 1e-12) ++starts;
+    return true;
+  });
+  EXPECT_THROW(parameterize(input, req, *world), std::runtime_error);
+  EXPECT_EQ(starts, 1);
 }
 
 TEST_F(Panda, PluginLoadsAndFailsWithoutMutatingTheResponsePath) {
