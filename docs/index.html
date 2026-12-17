@@ -17,7 +17,7 @@
     <nav>
       <a href="#install">Install</a>
       <a href="#enable">Enable</a>
-      <a href="#profile">Profiles</a>
+      <a href="#profile">Jerk limits</a>
       <a href="#demo">Demo</a>
       <a href="https://github.com/hashb/vegam_moveit">GitHub</a>
     </nav>
@@ -46,21 +46,6 @@
       see <a href="#demo">Run the demo</a>.
     </figcaption>
   </figure>
-
-  <section class="cards">
-    <div class="card">
-      <h3>All joints jerk-limited</h3>
-      <p>Vegam uses TOPPRA3: time-optimal under velocity, acceleration and jerk limits.</p>
-    </div>
-    <div class="card">
-      <h3>No jerk limits</h3>
-      <p>Vegam uses TOPPRA. Set <code>require_jerk_limits: true</code> to reject this case instead.</p>
-    </div>
-    <div class="card">
-      <h3>Some joints only</h3>
-      <p>Planning fails, so limits you configured are never silently dropped.</p>
-    </div>
-  </section>
 
   <section id="install">
     <h2>Install</h2>
@@ -151,21 +136,25 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
   </section>
 
   <section id="profile">
-    <h2>Joint velocity and acceleration in the demo</h2>
+    <h2>Velocity, acceleration and jerk with jerk limits on</h2>
     <p>
-      These are the trajectories executed in the recording above, as <code>move_group</code>
-      returned them (every third 4&nbsp;ms sample). Pick a move; hover to read values.
+      Two moves from the recording, as <code>move_group</code> returned them. Every Panda joint
+      has <code>max_jerk: 300</code> rad/s³ and the adapter runs with
+      <code>require_jerk_limits: true</code>, so Vegam uses TOPPRA3. Acceleration ramps
+      instead of stepping, and jerk (from differences of the 4&nbsp;ms accelerations) stays
+      inside the dashed limit. Pick a move; hover to read values.
     </p>
     <div class="viz-root" id="viz">
       <div class="viz-controls" role="group" aria-label="Move"></div>
       <div class="viz-legend" aria-label="Joints"></div>
       <div class="viz-panel" data-key="qd" data-label="Velocity (rad/s)"></div>
       <div class="viz-panel" data-key="qdd" data-label="Acceleration (rad/s²)"></div>
+      <div class="viz-panel" data-key="qddd" data-label="Jerk (rad/s³)"></div>
       <div class="viz-tip" role="status" hidden></div>
       <details class="viz-table">
         <summary>Table: peak values per joint for this move</summary>
         <table>
-          <thead><tr><th>Joint</th><th>Peak |velocity| (rad/s)</th><th>Velocity limit</th><th>Peak |acceleration| (rad/s²)</th><th>Acceleration limit</th></tr></thead>
+          <thead><tr><th>Joint</th><th>Peak |velocity| (rad/s)</th><th>Velocity limit</th><th>Peak |acceleration| (rad/s²)</th><th>Acceleration limit</th><th>Peak |jerk| (rad/s³)</th><th>Jerk limit</th></tr></thead>
           <tbody></tbody>
         </table>
       </details>

@@ -5,6 +5,7 @@ set -euo pipefail
 cd /out
 python3 - <<'PY'
 import json
+import os
 moves = json.load(open("trajectories.json"))
 trim = max(0.0, moves[0]["wall_start"] - 2.0)
 font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -29,13 +30,33 @@ for i, m in enumerate(moves):
 open("filters.txt", "w").write(",".join(filters + ["scale=1280:-2"]))
 open("trim.txt", "w").write(f"{trim:.2f}")
 r = lambda xs: [round(x, 4) for x in xs]
-idx = lambda n: sorted(set(list(range(0, n, 3)) + [n - 1]))
-slim = [{
-    "name": m["name"], "joint_names": m["joint_names"], "duration": round(m["t"][-1], 4),
-    "t": [round(m["t"][k], 4) for k in idx(len(m["t"]))],
-    "qd": [r(m["qd"][k]) for k in idx(len(m["t"]))],
-    "qdd": [r(m["qdd"][k]) for k in idx(len(m["t"]))],
-} for m in moves]
+idx = lambda n: list(range(n))  # every 4 ms sample, so short jerk ramps show
+
+
+def jerk(m):
+    # Forward differences of the 4 ms accelerations; the last sample repeats.
+    t, a = m["t"], m["qdd"]
+    out = [[(a[i + 1][k] - a[i][k]) / (t[i + 1] - t[i]) for k in range(len(a[i]))]
+           for i in range(len(t) - 1)]
+    return out + out[-1:]
+
+
+# The page charts the two swings over the pillar.
+keep = os.environ.get("CHART_MOVES", "left → right,right → left").split(",")
+slim = []
+for m in moves:
+    if m["name"] not in keep:
+        continue
+    ks, j = idx(len(m["t"])), jerk(m)
+    slim.append({
+        "name": m["name"], "joint_names": m["joint_names"], "duration": round(m["t"][-1], 4),
+        "t": [round(m["t"][k], 4) for k in ks],
+        "qd": [r(m["qd"][k]) for k in ks],
+        "qdd": [r(m["qdd"][k]) for k in ks],
+        "qddd": [[round(v, 1) for v in j[k]] for k in ks],
+        "peak": {key: [round(max(abs(row[c]) for row in rows), 4) for c in range(len(rows[0]))]
+                 for key, rows in (("qd", m["qd"]), ("qdd", m["qdd"]), ("qddd", j))},
+    })
 json.dump(slim, open("/site/trajectories.json", "w"), separators=(",", ":"), ensure_ascii=False)
 PY
 ffmpeg -y -loglevel error -ss "$(cat trim.txt)" -i demo_raw.mp4 -filter_script:v filters.txt \
