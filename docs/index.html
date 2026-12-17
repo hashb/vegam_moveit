@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vegam_moveit · jerk-limited time parameterization for MoveIt 2</title>
+<meta name="description" content="Install vegam_moveit, a MoveIt 2 Jazzy response adapter that times OMPL paths with Vegam: time-optimal, jerk-limited joint trajectories.">
+<meta property="og:title" content="vegam_moveit">
+<meta property="og:description" content="Jerk-limited, time-optimal joint trajectories for MoveIt 2 Jazzy.">
+<meta property="og:image" content="https://moveit.vegam.fyi/media/demo-poster.jpg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./">vegam_moveit</a>
+    <nav>
+      <a href="#install">Install</a>
+      <a href="#enable">Enable</a>
+      <a href="#profile">Profiles</a>
+      <a href="#demo">Demo</a>
+      <a href="https://github.com/hashb/vegam_moveit">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Jerk-limited, time-optimal trajectories for MoveIt&nbsp;2</h1>
+    <p class="lede">
+      <code>vegam_moveit</code> is a ROS&nbsp;2 Jazzy planning response adapter. It takes the
+      joint path from a planner such as OMPL, rounds its corners and times it with
+      <a href="https://vegam.fyi">Vegam</a>, returning positions, velocities and
+      accelerations at your controller period.
+    </p>
+  </section>
+
+  <figure class="video">
+    <video src="media/demo.mp4" poster="media/demo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
+           aria-label="RViz recording: a Panda arm swings around an orange pillar along OMPL paths timed by vegam_moveit"></video>
+    <figcaption>
+      RViz recording of the Panda arm in MoveIt&nbsp;2 Jazzy. OMPL (RRTConnect) plans around
+      the pillar, <code>vegam_moveit</code> times each path with the arm's jerk limits, and mock
+      <code>ros2_control</code> hardware executes it at full velocity and acceleration scaling.
+      The blue ghosts are the timed trajectory. Recorded headless in Docker on Apple Silicon;
+      see <a href="#demo">Run the demo</a>.
+    </figcaption>
+  </figure>
+
+  <section class="cards">
+    <div class="card">
+      <h3>All joints jerk-limited</h3>
+      <p>Vegam uses TOPPRA3: time-optimal under velocity, acceleration and jerk limits.</p>
+    </div>
+    <div class="card">
+      <h3>No jerk limits</h3>
+      <p>Vegam uses TOPPRA. Set <code>require_jerk_limits: true</code> to reject this case instead.</p>
+    </div>
+    <div class="card">
+      <h3>Some joints only</h3>
+      <p>Planning fails, so limits you configured are never silently dropped.</p>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <p>
+      You need Ubuntu 24.04 with ROS&nbsp;2 Jazzy, MoveIt&nbsp;2, <code>colcon</code> and
+      <code>rosdep</code>. <code>vegam_moveit</code> builds against the Vegam C++ library
+      (ROS package <code>vegam</code>), which is not in rosdistro yet, so you build both.
+    </p>
+    <div class="note">
+      Use a checkout of the Vegam C++ library that contains <code>package.xml</code> and
+      <code>include/vegam/planner.hpp</code>. Until that version is published in
+      <a href="https://github.com/hashb/vegam">hashb/vegam</a>, link a local checkout as shown below.
+    </div>
+
+    <h3>Option A: build from source</h3>
+    <pre><code>source /opt/ros/jazzy/setup.bash
+mkdir -p ~/vegam_ws/src
+cd ~/vegam_ws
+ln -s /absolute/path/to/vegam src/vegam
+git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
+
+rosdep update
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --packages-up-to vegam_moveit --cmake-args -DCMAKE_BUILD_TYPE=Release
+source install/setup.bash
+ros2 pkg prefix vegam_moveit</code></pre>
+
+    <h3>Option B: build Debian packages</h3>
+    <p>
+      <a href="https://github.com/hashb/vegam_moveit/blob/main/scripts/build_debs.sh"><code>scripts/build_debs.sh</code></a>
+      uses bloom to build <code>ros-jazzy-vegam</code> and <code>ros-jazzy-vegam-moveit</code>
+      on Ubuntu 24.04. Install them on your robots or serve them from your own apt repository.
+    </p>
+    <pre><code>git clone https://github.com/hashb/vegam_moveit.git
+./vegam_moveit/scripts/build_debs.sh /absolute/path/to/vegam ./vegam_moveit ./debs
+sudo apt install ./debs/ros-jazzy-vegam_*.deb ./debs/ros-jazzy-vegam-moveit_*.deb
+source /opt/ros/jazzy/setup.bash</code></pre>
+    <p class="muted">
+      The script adds a local rosdep rule so the <code>vegam</code> key resolves to
+      <code>ros-jazzy-vegam</code>, then builds <code>vegam</code> first and
+      <code>vegam_moveit</code> on top. It needs <code>sudo</code> for apt and rosdep.
+    </p>
+  </section>
+
+  <section id="enable">
+    <h2>Enable the adapter</h2>
+    <p>
+      In your robot's MoveIt config package, open the OMPL pipeline settings (typically
+      <code>config/ompl_planning.yaml</code>). Keep the planner and request adapters, replace
+      the time parameterization and Ruckig smoothing entries in <code>response_adapters</code>
+      with the Vegam entry, and keep validation after it.
+    </p>
+    <pre><code>response_adapters:
+  - vegam_moveit/AddVegamTimeParameterization
+  - default_planning_response_adapters/ValidateSolution
+  - default_planning_response_adapters/DisplayMotionPath
+vegam:
+  sample_period: 0.004       # seconds; match your controller period
+  blend_tolerance: 0.01      # per joint, rad or m
+  max_blend_retries: 3       # halve the tolerance on collision, up to 3 times
+  require_jerk_limits: false</code></pre>
+    <p>
+      Set velocity and acceleration limits for every active joint. To get jerk-limited
+      motion, also set <code>has_jerk_limits</code> and a positive <code>max_jerk</code>
+      in <code>config/joint_limits.yaml</code>, using your robot's own limits:
+    </p>
+    <pre><code>joint_limits:
+  panda_joint1:
+    has_velocity_limits: true
+    max_velocity: 2.175
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_jerk_limits: true
+    max_jerk: 300.0</code></pre>
+    <p>
+      Rebuild and source your MoveIt config, restart <code>move_group</code> from a shell
+      with the overlay sourced, select OMPL and press <b>Plan</b> in RViz. The
+      <code>move_group</code> log should show:
+    </p>
+    <pre><code>Loaded adapter 'vegam_moveit/AddVegamTimeParameterization'
+Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
+    <p class="muted">
+      If an interior sample collides after blending, the adapter halves the blend tolerance
+      and retries from the original waypoints. If every attempt collides, planning fails and
+      the planner's path is left unchanged; plan again. Full details are in the
+      <a href="https://github.com/hashb/vegam_moveit#readme">README</a>.
+    </p>
+  </section>
+
+  <section id="profile">
+    <h2>Joint velocity and acceleration in the demo</h2>
+    <p>
+      These are the trajectories executed in the recording above, as <code>move_group</code>
+      returned them (every third 4&nbsp;ms sample). Pick a move; hover to read values.
+    </p>
+    <div class="viz-root" id="viz">
+      <div class="viz-controls" role="group" aria-label="Move"></div>
+      <div class="viz-legend" aria-label="Joints"></div>
+      <div class="viz-panel" data-key="qd" data-label="Velocity (rad/s)"></div>
+      <div class="viz-panel" data-key="qdd" data-label="Acceleration (rad/s²)"></div>
+      <div class="viz-tip" role="status" hidden></div>
+      <details class="viz-table">
+        <summary>Table: peak values per joint for this move</summary>
+        <table>
+          <thead><tr><th>Joint</th><th>Peak |velocity| (rad/s)</th><th>Velocity limit</th><th>Peak |acceleration| (rad/s²)</th><th>Acceleration limit</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </details>
+    </div>
+  </section>
+
+  <section id="demo">
+    <h2>Run the demo</h2>
+    <p>
+      The recording comes from <a href="https://github.com/hashb/vegam_moveit/tree/main/demo"><code>demo/</code></a>.
+      It needs only Docker and runs on Apple Silicon or x86_64. The image installs MoveIt&nbsp;2
+      Jazzy, builds Vegam and <code>vegam_moveit</code>, starts the Panda <code>move_group</code>,
+      mock <code>ros2_control</code> and RViz on a virtual display, then plans and executes
+      four moves around a pillar while <code>ffmpeg</code> records the screen.
+    </p>
+    <pre><code>git clone https://github.com/hashb/vegam_moveit.git
+cd vegam_moveit
+demo/record.sh /absolute/path/to/vegam   # writes docs/media/demo.mp4</code></pre>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <span>MIT licensed · <a href="https://github.com/hashb/vegam_moveit">hashb/vegam_moveit</a> · built on <a href="https://vegam.fyi">Vegam</a></span>
+</footer>
+
+<script src="profile.js" defer></script>
+<script src="copy.js" defer></script>
+</body>
+</html>
