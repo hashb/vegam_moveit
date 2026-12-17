@@ -37,10 +37,11 @@
 
   <figure class="video">
     <video src="media/demo.mp4" poster="media/demo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
-           aria-label="RViz recording: a Panda arm swings around an orange pillar along OMPL paths timed by vegam_moveit"></video>
+           aria-label="RViz recording: a Panda arm swings around an orange pillar, then moves to two random goals, along OMPL paths timed by vegam_moveit"></video>
     <figcaption>
       RViz recording of the Panda arm in MoveIt&nbsp;2 Jazzy. OMPL (RRTConnect) plans around
-      the pillar, <code>vegam_moveit</code> times each path with the arm's jerk limits, and mock
+      the pillar and then to two random collision-free goals. <code>vegam_moveit</code> times
+      each path with every joint's jerk limited to 50&nbsp;rad/s³, and mock
       <code>ros2_control</code> hardware executes it at full velocity and acceleration scaling.
       The blue ghosts are the timed trajectory. Recorded headless in Docker on Apple Silicon;
       see <a href="#demo">Run the demo</a>.
@@ -138,11 +139,12 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
   <section id="profile">
     <h2>Velocity, acceleration and jerk with jerk limits on</h2>
     <p>
-      Two moves from the recording, as <code>move_group</code> returned them. Every Panda joint
-      has <code>max_jerk: 300</code> rad/s³ and the adapter runs with
-      <code>require_jerk_limits: true</code>, so Vegam uses TOPPRA3. Acceleration ramps
-      instead of stepping, and jerk (from differences of the 4&nbsp;ms accelerations) stays
-      inside the dashed limit. Pick a move; hover to read values.
+      Four moves from the recording, as <code>move_group</code> returned them: the two swings
+      over the pillar and two moves to random collision-free goals. For the demo every Panda
+      joint has <code>max_jerk: 50</code> rad/s³ (the stock config uses 300) and the adapter
+      runs with <code>require_jerk_limits: true</code>, so Vegam uses TOPPRA3. Acceleration
+      ramps instead of stepping, and jerk (from differences of the 4&nbsp;ms accelerations)
+      stays inside the dashed limit. Pick a move; hover to read values.
     </p>
     <div class="viz-root" id="viz">
       <div class="viz-controls" role="group" aria-label="Move"></div>
@@ -168,7 +170,7 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
       It needs only Docker and runs on Apple Silicon or x86_64. The image installs MoveIt&nbsp;2
       Jazzy, builds Vegam and <code>vegam_moveit</code>, starts the Panda <code>move_group</code>,
       mock <code>ros2_control</code> and RViz on a virtual display, then plans and executes
-      four moves around a pillar while <code>ffmpeg</code> records the screen.
+      moves around a pillar and to two random collision-free goals while <code>ffmpeg</code> records the screen.
     </p>
     <pre><code>git clone https://github.com/hashb/vegam_moveit.git
 cd vegam_moveit

@@ -41,15 +41,15 @@ def jerk(m):
     return out + out[-1:]
 
 
-# The page charts the two swings over the pillar.
-keep = os.environ.get("CHART_MOVES", "left → right,right → left").split(",")
+# The page charts the moves plan_demo.py marks with "chart".
 slim = []
 for m in moves:
-    if m["name"] not in keep:
+    if not m.get("chart"):
         continue
     ks, j = idx(len(m["t"])), jerk(m)
     slim.append({
         "name": m["name"], "joint_names": m["joint_names"], "duration": round(m["t"][-1], 4),
+        "max_jerk": m.get("max_jerk"),
         "t": [round(m["t"][k], 4) for k in ks],
         "qd": [r(m["qd"][k]) for k in ks],
         "qdd": [r(m["qdd"][k]) for k in ks],

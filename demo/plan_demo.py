@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Plan and execute a few Panda arm moves through move_group (OMPL + Vegam).
+"""Plan and execute Panda arm moves through move_group (OMPL + Vegam).
 
 Adds an obstacle so OMPL returns multi-waypoint paths with corners for Vegam
-to blend, then writes each executed trajectory to /out/trajectories.json.
+to blend, swings the arm over it, then plans to two random collision-free
+goal states (like "random valid" in the RViz MotionPlanning panel). Writes
+each executed trajectory to /out/trajectories.json.
 """
 import json
-import math
+import random
 import os
 import sys
 import time
@@ -20,7 +22,8 @@ from moveit_msgs.msg import (
     MoveItErrorCodes,
     PlanningScene,
 )
-from moveit_msgs.srv import ApplyPlanningScene
+from moveit_msgs.msg import RobotState
+from moveit_msgs.srv import ApplyPlanningScene, GetPositionFK, GetStateValidity
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from shape_msgs.msg import SolidPrimitive
@@ -29,7 +32,20 @@ JOINTS = [f"panda_joint{i}" for i in range(1, 8)]
 READY = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
 LEFT = [1.35, 0.35, 0.0, -1.75, 0.0, 2.1, 0.785]
 RIGHT = [-1.35, 0.35, 0.0, -1.75, 0.0, 2.1, 0.785]
-GOALS = [("ready → left", LEFT), ("left → right", RIGHT), ("right → left", LEFT), ("left → ready", READY)]
+# Joint limits from the Panda URDF, shrunk by a small margin for random goals.
+BOUNDS = [(-2.8973, 2.8973), (-1.7628, 1.7628), (-2.8973, 2.8973), (-3.0718, -0.0698),
+          (-2.8973, 2.8973), (-0.0175, 3.7525), (-2.8973, 2.8973)]
+# (name, goal, chart it on the page). None = a random collision-free goal.
+GOALS = [
+    ("ready → left", LEFT, False),
+    ("left → right", RIGHT, True),
+    ("right → left", LEFT, True),
+    ("left → random A", None, True),
+    ("random A → random B", None, True),
+    ("random B → ready", READY, False),
+]
+SEED = int(os.environ.get("DEMO_SEED", "7"))
+MAX_JERK = float(os.environ.get("DEMO_MAX_JERK", "50"))
 OUT = os.environ.get("DEMO_OUT", "/out")
 # Wall-clock time the screen recording started, so moves can be captioned.
 T0 = float(os.environ.get("DEMO_T0", time.time()))
@@ -40,12 +56,39 @@ class Demo(Node):
         super().__init__("vegam_demo")
         self.move = ActionClient(self, MoveGroup, "move_action")
         self.scene = self.create_client(ApplyPlanningScene, "apply_planning_scene")
+        self.validity = self.create_client(GetStateValidity, "check_state_validity")
+        self.fk = self.create_client(GetPositionFK, "compute_fk")
 
     def wait_ready(self):
         if not self.move.wait_for_server(timeout_sec=120.0):
             raise RuntimeError("move_group action server not available")
-        if not self.scene.wait_for_service(timeout_sec=60.0):
-            raise RuntimeError("apply_planning_scene not available")
+        for client in (self.scene, self.validity, self.fk):
+            if not client.wait_for_service(timeout_sec=60.0):
+                raise RuntimeError(f"{client.srv_name} not available")
+
+    def call(self, client, req):
+        future = client.call_async(req)
+        rclpy.spin_until_future_complete(self, future)
+        return future.result()
+
+    def random_valid_goal(self, rng, tries=500):
+        """A random joint state that is collision-free (pillar included) and
+        keeps every link above the floor, which the scene does not model."""
+        links = [f"panda_link{i}" for i in range(2, 8)] + ["panda_hand"]
+        for _ in range(tries):
+            q = [rng.uniform(lo + 0.1, hi - 0.1) for lo, hi in BOUNDS]
+            state = RobotState()
+            state.joint_state.name = JOINTS
+            state.joint_state.position = q
+            req = GetStateValidity.Request(robot_state=state, group_name="panda_arm")
+            if not self.call(self.validity, req).valid:
+                continue
+            fk = GetPositionFK.Request(fk_link_names=links, robot_state=state)
+            fk.header.frame_id = "panda_link0"
+            poses = self.call(self.fk, fk).pose_stamped
+            if poses and min(p.pose.position.z for p in poses) > 0.12:
+                return q
+        raise RuntimeError("no random valid goal found")
 
     def add_obstacle(self):
         box = CollisionObject()
@@ -133,8 +176,15 @@ def main():
     node.go("ready", READY)
     node.add_obstacle()
     time.sleep(1.5)
-    for name, q in GOALS:
-        results.append(node.go(name, q))
+    rng = random.Random(SEED)
+    for name, q, chart in GOALS:
+        if q is None:
+            q = node.random_valid_goal(rng)
+            node.get_logger().info(f"{name}: goal {[round(v, 3) for v in q]}")
+        out = node.go(name, q)
+        out["chart"] = chart
+        out["max_jerk"] = MAX_JERK
+        results.append(out)
         time.sleep(1.5)
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "trajectories.json"), "w") as f:

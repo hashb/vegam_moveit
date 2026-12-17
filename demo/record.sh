@@ -18,6 +18,7 @@ cp -R "$REPO/demo" "$CTX/demo"
 
 docker build -f "$REPO/demo/Dockerfile" -t vegam-moveit-demo "$CTX"
 RAW=$(mktemp -d)
-docker run --rm -v "$RAW:/out" vegam-moveit-demo
+# DEMO_MAX_JERK (default 50) and DEMO_SEED (default 7) pass through when set.
+docker run --rm --network none -e DEMO_MAX_JERK -e DEMO_SEED -v "$RAW:/out" vegam-moveit-demo
 docker run --rm -v "$RAW:/out" -v "$OUT:/site" vegam-moveit-demo /demo/finish.sh
 echo "Wrote $(ls "$OUT" | tr "\n" " ")to $OUT"
