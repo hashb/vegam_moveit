@@ -66,11 +66,6 @@ h1 { font-size: clamp(28px, 4.4vw, 42px); line-height: 1.15; letter-spacing: -0.
 }
 .video figcaption { font-size: 14px; color: var(--text-2); margin-top: 10px; }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 32px 0 8px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
-.card h3 { margin: 0 0 6px; font-size: 16px; }
-.card p { margin: 0; font-size: 15px; color: var(--text-2); }
-
 section { padding-top: 28px; }
 h2 { font-size: 26px; letter-spacing: -0.01em; margin: 24px 0 10px; }
 h3 { font-size: 18px; margin: 24px 0 8px; }
@@ -131,21 +126,23 @@ pre:hover .copy, .copy:focus-visible { opacity: 1; }
 .viz-panel path.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: opacity .12s; }
 .viz-root.focus path.line { opacity: 0.15; }
 .viz-root.focus path.line.on { opacity: 1; }
+.viz-panel .limit { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 5 4; }
 .viz-panel .cross { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; }
 .viz-panel .dot { stroke: var(--surface-1); stroke-width: 2; }
 .viz-tip {
-  position: absolute; pointer-events: none; z-index: 5; min-width: 190px;
+  position: absolute; pointer-events: none; z-index: 5; min-width: 230px;
   background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
   border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5;
   box-shadow: 0 6px 20px rgba(0,0,0,.12);
 }
 .viz-tip .h { font-weight: 600; margin-bottom: 4px; }
-.viz-tip .r { display: grid; grid-template-columns: 12px 1fr auto auto; gap: 0 8px; align-items: center; }
+.viz-tip .r { display: grid; grid-template-columns: 12px 1fr auto auto auto; gap: 0 8px; align-items: center; }
 .viz-tip .r i { width: 10px; height: 3px; border-radius: 2px; }
 .viz-tip .r b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 .viz-tip .hd { color: var(--text-secondary); }
 .viz-table { margin-top: 10px; font-size: 14px; }
 .viz-table summary { cursor: pointer; color: var(--text-secondary); }
+.viz-table { overflow-x: auto; }
 .viz-table table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
 .viz-table th, .viz-table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .viz-table th:first-child, .viz-table td:first-child { text-align: left; }

@@ -6,9 +6,10 @@
   const LIMITS = {
     qd: [2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61],
     qdd: [3.75, 1.875, 2.5, 3.125, 3.75, 5.0, 5.0],
+    qddd: [300, 300, 300, 300, 300, 300, 300],
   };
   const NS = "http://www.w3.org/2000/svg";
-  const W = 880, H = 230, M = { l: 52, r: 14, t: 26, b: 30 };
+  const W = 880, H = 200, M = { l: 52, r: 14, t: 26, b: 30 };
   const panels = [...root.querySelectorAll(".viz-panel")];
   const tip = root.querySelector(".viz-tip");
   const tbody = root.querySelector("tbody");
@@ -38,6 +39,9 @@
       const rows = m[key];
       let lo = 0, hi = 0;
       rows.forEach((r) => r.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); }));
+      // Jerk limits are the same for every joint, so show them as a band.
+      const limit = key === "qddd" ? Math.max(...LIMITS.qddd) : null;
+      if (limit) { lo = Math.min(lo, -limit); hi = Math.max(hi, limit); }
       const step = niceStep(hi - lo || 1);
       lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
       const x = (t) => M.l + (t / tMax) * (W - M.l - M.r);
@@ -57,6 +61,10 @@
         el("text", { x: x(t), y: H - 10, "text-anchor": "middle" }, svg).textContent = `${fmt(t)} s`;
       }
       el("line", { x1: M.l, x2: W - M.r, y1: y(0), y2: y(0), class: "zero" }, svg);
+      if (limit) {
+        [limit, -limit].forEach((v) => el("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), class: "limit" }, svg));
+        el("text", { x: W - M.r, y: y(limit) - 5, "text-anchor": "end" }, svg).textContent = `limit ±${limit}`;
+      }
       for (let j = 0; j < n; j++) {
         const d = m.t.map((t, i) => `${i ? "L" : "M"}${x(t).toFixed(1)},${y(rows[i][j]).toFixed(1)}`).join("");
         el("path", { d, class: `line j${j}`, stroke: color(j) }, svg);
@@ -71,9 +79,10 @@
 
     tbody.textContent = "";
     m.joint_names.forEach((name, j) => {
-      const pk = (key) => Math.max(...m[key].map((r) => Math.abs(r[j])));
+      const pk = (key) => m.peak[key][j];
       const tr = document.createElement("tr");
-      [short(name), pk("qd").toFixed(3), LIMITS.qd[j], pk("qdd").toFixed(3), LIMITS.qdd[j]].forEach((v) => {
+      [short(name), pk("qd").toFixed(3), LIMITS.qd[j], pk("qdd").toFixed(3), LIMITS.qdd[j],
+       pk("qddd").toFixed(1), LIMITS.qddd[j]].forEach((v) => {
         const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
       });
       tbody.appendChild(tr);
@@ -96,9 +105,9 @@
       });
     });
     const rows = m.joint_names.map((name, j) =>
-      `<div class="r"><i style="background:${color(j)}"></i><span>${short(name)}</span><b>${m.qd[i][j].toFixed(3)}</b><b>${m.qdd[i][j].toFixed(2)}</b></div>`).join("");
+      `<div class="r"><i style="background:${color(j)}"></i><span>${short(name)}</span><b>${m.qd[i][j].toFixed(3)}</b><b>${m.qdd[i][j].toFixed(2)}</b><b>${Math.round(m.qddd[i][j]) || 0}</b></div>`).join("");
     tip.innerHTML = `<div class="h">t = ${m.t[i].toFixed(3)} s</div>` +
-      `<div class="r hd"><i></i><span>Joint</span><b>rad/s</b><b>rad/s²</b></div>${rows}`;
+      `<div class="r hd"><i></i><span>Joint</span><b>rad/s</b><b>rad/s²</b><b>rad/s³</b></div>${rows}`;
     tip.hidden = false;
     const box = root.getBoundingClientRect();
     let left = e.clientX - box.left + 16;
