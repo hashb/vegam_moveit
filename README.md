@@ -1,5 +1,7 @@
 # vegam_moveit
 
+Install guide and an RViz demo: **[moveit.vegam.fyi](https://moveit.vegam.fyi)**
+
 MoveIt 2 (ROS 2 Jazzy) response adapter and C++ library for joint trajectory
 time parameterization with [Vegam](https://github.com/hashb/vegam).
 
