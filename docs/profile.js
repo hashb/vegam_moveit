@@ -3,10 +3,10 @@
   const root = document.getElementById("viz");
   if (!root) return;
   // Panda limits from moveit_resources_panda_moveit_config/config/joint_limits.yaml.
+  // The demo overrides max_jerk; each move in the JSON carries the value it used.
   const LIMITS = {
     qd: [2.175, 2.175, 2.175, 2.175, 2.61, 2.61, 2.61],
     qdd: [3.75, 1.875, 2.5, 3.125, 3.75, 5.0, 5.0],
-    qddd: [300, 300, 300, 300, 300, 300, 300],
   };
   const NS = "http://www.w3.org/2000/svg";
   const W = 880, H = 200, M = { l: 52, r: 14, t: 26, b: 30 };
@@ -40,7 +40,7 @@
       let lo = 0, hi = 0;
       rows.forEach((r) => r.forEach((v) => { lo = Math.min(lo, v); hi = Math.max(hi, v); }));
       // Jerk limits are the same for every joint, so show them as a band.
-      const limit = key === "qddd" ? Math.max(...LIMITS.qddd) : null;
+      const limit = key === "qddd" ? m.max_jerk : null;
       if (limit) { lo = Math.min(lo, -limit); hi = Math.max(hi, limit); }
       const step = niceStep(hi - lo || 1);
       lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
@@ -82,7 +82,7 @@
       const pk = (key) => m.peak[key][j];
       const tr = document.createElement("tr");
       [short(name), pk("qd").toFixed(3), LIMITS.qd[j], pk("qdd").toFixed(3), LIMITS.qdd[j],
-       pk("qddd").toFixed(1), LIMITS.qddd[j]].forEach((v) => {
+       pk("qddd").toFixed(1), m.max_jerk].forEach((v) => {
         const td = document.createElement("td"); td.textContent = v; tr.appendChild(td);
       });
       tbody.appendChild(tr);
@@ -159,8 +159,7 @@
     .then((r) => r.json())
     .then((data) => {
       moves = data;
-      // Open on the longest move: the swing over the pillar.
-      cur = moves.reduce((b, m, k) => (m.duration > moves[b].duration ? k : b), 0);
+      cur = 0;
       setup();
     })
     .catch(() => { root.textContent = "Could not load media/trajectories.json."; });

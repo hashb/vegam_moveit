@@ -25,6 +25,13 @@ def generate_launch_description():
         .to_moveit_configs()
     )
 
+    # Lower every arm joint's jerk limit (the Panda config ships 300 rad/s^3) so the
+    # jerk-limited ramps are easy to see.
+    max_jerk = float(os.environ.get("DEMO_MAX_JERK", "50"))
+    for name, lim in moveit_config.joint_limits["robot_description_planning"]["joint_limits"].items():
+        if name.startswith("panda_joint"):
+            lim.update(has_jerk_limits=True, max_jerk=max_jerk)
+
     # Swap MoveIt's default time parameterization for Vegam (see config/vegam.yaml).
     ompl = moveit_config.planning_pipelines["ompl"]
     ompl["response_adapters"] = [
