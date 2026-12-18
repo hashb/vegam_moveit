@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/vegam-logo-dark.svg">
+  <img src="docs/brand/vegam-logo.svg" alt="vegam" height="56">
+</picture>
+
 # vegam_moveit
 
 Install guide and an RViz demo: **[moveit.vegam.fyi](https://moveit.vegam.fyi)**

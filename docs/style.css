@@ -51,6 +51,10 @@ code { font-family: var(--mono); font-size: 0.9em; }
 }
 .bar { display: flex; align-items: center; justify-content: space-between; height: 54px; gap: 16px; }
 .brand { font-family: var(--mono); font-weight: 600; color: var(--text); }
+.brand { display: inline-flex; align-items: center; gap: 8px; }
+.brand:hover { text-decoration: none; }
+.brand-mark { height: 22px; width: auto; flex: none; color: #1f5fbf; }
+@media (prefers-color-scheme: dark) { .brand-mark { color: #7fb0ff; } }
 nav { display: flex; gap: 18px; font-size: 15px; overflow-x: auto; }
 nav a { color: var(--text-2); white-space: nowrap; }
 nav a:hover { color: var(--text); text-decoration: none; }
