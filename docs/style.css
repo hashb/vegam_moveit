@@ -1,153 +1,154 @@
-:root {
-  color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f6f7f9;
-  --border: #e3e5ea;
-  --text: #191919;
-  --text-2: #5c6170;
-  --accent: #1b64be;
-  --code-bg: #f3f4f6;
-  --note-bg: #fff7e6;
-  --note-border: #f2a600;
-  --radius: 10px;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+/* Layout and components follow vegam.fyi and demos.vegam.fyi. Colors,
+   fonts and the logo come from theme.css, shared with those sites. */
+@import url(theme.css);
+
+:root { scroll-behavior: smooth; scroll-padding-top: 24px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace }
+* { box-sizing: border-box }
+body { margin: 0; color: var(--text); background: var(--bg); line-height: 1.5 }
+h1, h2, h3, p, figure, pre { margin: 0 }
+p { color: var(--muted); text-wrap: pretty }
+a, button { color: inherit; text-decoration: none }
+button { border: none; background: none; font: inherit; padding: 0; cursor: pointer; justify-content: center }
+[hidden], .symbols, [data-theme=light] .sun, [data-theme=dark] .moon { display: none !important }
+:focus-visible { outline: 3px solid var(--vegam); outline-offset: 4px }
+nav svg, .actions svg, .license svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none }
+
+/* Header and footer: the same bar as vegam.fyi. */
+nav, footer { width: min(1200px, 92%); margin: auto }
+nav, nav a, button, .actions, .button, .license, footer { display: flex; align-items: center; gap: 8px }
+header { border-bottom: 1px solid var(--line) }
+nav { min-height: 68px; gap: 26px; font-size: 14px; font-weight: 500 }
+.brand { color: var(--text); font-size: 26px }
+.site { margin-right: auto; border-left: 1px solid var(--border); padding-left: 20px; font-size: 17px; font-weight: 500; letter-spacing: -.02em; margin-left: -6px }
+a:hover, button:hover { color: var(--vegam) }
+#theme { padding: 8px; margin-right: -8px }
+
+/* Hero: the vegam.fyi panel-to-tint wash, with the recording below. */
+.hero {
+  padding: clamp(40px, 5vw, 64px) 0 clamp(28px, 3vw, 40px);
+  background: linear-gradient(180deg, var(--panel), var(--tint) 70%, var(--bg));
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #141518;
-    --surface: #1c1e22;
-    --border: #2e3138;
-    --text: #efefef;
-    --text-2: #a3a7b1;
-    --accent: #6aabf1;
-    --code-bg: #1f2126;
-    --note-bg: #2a2416;
-    --note-border: #d28e05;
-  }
+.hero > * { width: min(920px, 92%); margin-inline: auto }
+h1 { font-size: clamp(34px, 4.05vw, 50px); font-weight: 680; letter-spacing: -.045em; line-height: 1.12; text-wrap: balance }
+.lede { font-size: clamp(16px, 1.4vw, 18px); line-height: 1.58; margin-top: 18px }
+.actions { gap: 12px; margin: 28px auto 18px }
+.button {
+  min-height: 46px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); font-size: 15px; font-weight: 550; justify-content: center
 }
+.button:hover { background: var(--soft); color: var(--text) }
+.primary { color: var(--on-brand); border-color: var(--vegam); background: var(--vegam); gap: 14px }
+.primary:hover { background: var(--vegam); color: var(--on-brand); filter: brightness(.93) }
+.license { font-size: 14px; color: var(--muted) }
+.license svg { width: 17px; height: 17px }
 
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 64px; }
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-code { font-family: var(--mono); font-size: 0.9em; }
-:not(pre) > code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 5px; }
-
-.wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
-
-.top {
-  position: sticky; top: 0; z-index: 10;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--border);
-}
-.bar { display: flex; align-items: center; justify-content: space-between; height: 54px; gap: 16px; }
-.brand { font-family: var(--mono); font-weight: 600; color: var(--text); }
-.brand { display: inline-flex; align-items: center; gap: 8px; }
-.brand:hover { text-decoration: none; }
-.brand-mark { height: 22px; width: auto; flex: none; color: #1f5fbf; }
-@media (prefers-color-scheme: dark) { .brand-mark { color: #7fb0ff; } }
-nav { display: flex; gap: 18px; font-size: 15px; overflow-x: auto; }
-nav a { color: var(--text-2); white-space: nowrap; }
-nav a:hover { color: var(--text); text-decoration: none; }
-
-.hero { padding: 48px 0 20px; }
-h1 { font-size: clamp(28px, 4.4vw, 42px); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 14px; }
-.lede { font-size: 18px; color: var(--text-2); max-width: 720px; margin: 0; }
-
-.video { margin: 18px 0 8px; }
+.video { margin-top: clamp(28px, 3vw, 40px) }
 .video video {
   display: block; width: 100%; aspect-ratio: 16 / 9; background: #26282e;
-  border-radius: var(--radius); border: 1px solid var(--border);
+  border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow)
 }
-.video figcaption { font-size: 14px; color: var(--text-2); margin-top: 10px; }
+.video figcaption { font-size: 14px; line-height: 1.55; color: var(--muted); margin-top: 12px }
 
-section { padding-top: 28px; }
-h2 { font-size: 26px; letter-spacing: -0.01em; margin: 24px 0 10px; }
-h3 { font-size: 18px; margin: 24px 0 8px; }
-.muted { color: var(--text-2); font-size: 15px; }
-.note {
-  background: var(--note-bg); border-left: 3px solid var(--note-border);
-  padding: 10px 14px; border-radius: 6px; font-size: 15px; margin: 14px 0;
-}
+/* Content sections. */
+main > section:not(.hero) { width: min(920px, 92%); margin: auto; padding-block: clamp(40px, 4.5vw, 60px); border-top: 1px solid var(--line) }
+main > section:not(.hero) > p, main > section > .note { font-size: 16px; line-height: 1.62; margin-top: 14px }
+h2 { font-size: clamp(26px, 2.6vw, 32px); font-weight: 680; letter-spacing: -.04em; line-height: 1.16; text-wrap: balance }
+h3 { font-size: 19px; font-weight: 650; letter-spacing: -.025em; margin-top: 30px }
+.muted, main > section > p.muted { font-size: 14.5px }
+b { color: var(--text) }
+p a, figcaption a, .note a { color: var(--vegam) }
+p a:hover, figcaption a:hover, .note a:hover { text-decoration: underline; text-underline-offset: 3px }
+.note { color: var(--text); background: var(--tint); border-left: 3px solid var(--vegam); padding: 12px 16px; border-radius: 8px }
 
+code { font: .9em var(--mono) }
+:not(pre) > code { color: var(--text); background: var(--soft); padding: .1em .35em; border-radius: 4px }
 pre {
-  position: relative; background: var(--code-bg); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 14px 16px; overflow-x: auto;
-  font-size: 14px; line-height: 1.55; margin: 12px 0;
+  position: relative; overflow-x: auto; margin-top: 16px; padding: 18px 20px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  font: 14.5px/1.55 var(--mono)
 }
+pre code { font: inherit }
 .copy {
-  position: absolute; top: 8px; right: 8px; font: 12px/1 var(--mono);
-  padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text-2); cursor: pointer; opacity: 0; transition: opacity .15s;
+  position: absolute; top: 8px; right: 8px; min-height: 30px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  font: 500 12.5px/1 inherit; font-family: inherit; opacity: 0; transition: opacity .15s
 }
-pre:hover .copy, .copy:focus-visible { opacity: 1; }
-@media (hover: none) { .copy { opacity: 1; } }
+.copy:hover { background: var(--soft); color: var(--vegam) }
+pre:hover .copy, .copy:focus-visible { opacity: 1 }
+@media (hover: none) { .copy { opacity: 1 } }
 
-.foot { padding: 40px 20px 56px; color: var(--text-2); font-size: 14px; border-top: 1px solid var(--border); margin-top: 48px; }
+footer { gap: 28px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); padding: 30px 0 }
+footer .brand { font-size: 22px }
+footer span { margin-right: auto }
 
-/* Chart: categorical slots 1-7 of the validated reference palette, by joint. */
+/* Chart: categorical slots 1-7 of the validated reference palette, by joint.
+   Slot 1 is the vegam series blue used on the other sites. */
 .viz-root {
-  --surface-1: var(--bg);
+  --surface-1: var(--surface);
   --text-primary: var(--text);
-  --text-secondary: var(--text-2);
+  --text-secondary: var(--muted);
   --grid: #e8e9ec;
   --axis: #c9ccd3;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-1: var(--series-vegam); --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
   --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2;
-  position: relative; margin-top: 12px;
+  position: relative; margin-top: 20px
 }
-@media (prefers-color-scheme: dark) {
-  .viz-root {
-    --grid: #26282d;
-    --axis: #3b3e46;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef;
-  }
+[data-theme=dark] .viz-root {
+  --grid: #26282d;
+  --axis: #3b3e46;
+  --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef;
 }
-.viz-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.viz-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px }
 .viz-controls button {
-  font: 14px/1 inherit; font-family: inherit; padding: 8px 12px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer;
+  min-height: 34px; padding: 0 13px; border-radius: 999px; font-size: 14px; font-weight: 500;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text)
 }
-.viz-controls button[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
-.viz-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
-.viz-legend span { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
-.viz-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
-.viz-panel svg { display: block; width: 100%; height: auto; overflow: visible; }
-.viz-panel .grid line { stroke: var(--grid); }
-.viz-panel .zero { stroke: var(--axis); }
-.viz-panel text { fill: var(--text-secondary); font-size: 12px; font-family: inherit; }
-.viz-panel .title { fill: var(--text-primary); font-size: 13px; font-weight: 600; }
-.viz-panel path.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: opacity .12s; }
-.viz-root.focus path.line { opacity: 0.15; }
-.viz-root.focus path.line.on { opacity: 1; }
-.viz-panel .limit { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 5 4; }
-.viz-panel .cross { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; }
-.viz-panel .dot { stroke: var(--surface-1); stroke-width: 2; }
+.viz-controls button:hover { background: var(--soft) }
+.viz-controls button[aria-pressed="true"] { color: var(--vegam); background: var(--tint); border-color: var(--vegam) }
+.viz-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px }
+.viz-legend span { display: inline-flex; align-items: center; gap: 6px; cursor: default }
+.viz-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block }
+.viz-panel svg { display: block; width: 100%; height: auto; overflow: visible }
+.viz-panel .grid line { stroke: var(--grid) }
+.viz-panel .zero { stroke: var(--axis) }
+.viz-panel text { fill: var(--text-secondary); font-size: 12px; font-family: inherit }
+.viz-panel .title { fill: var(--text-primary); font-size: 13px; font-weight: 600 }
+.viz-panel path.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: opacity .12s }
+.viz-root.focus path.line { opacity: .15 }
+.viz-root.focus path.line.on { opacity: 1 }
+.viz-panel .limit { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 5 4 }
+.viz-panel .cross { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3 }
+.viz-panel .dot { stroke: var(--surface-1); stroke-width: 2 }
 .viz-tip {
   position: absolute; pointer-events: none; z-index: 5; min-width: 230px;
-  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
-  border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5;
-  box-shadow: 0 6px 20px rgba(0,0,0,.12);
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.5; box-shadow: var(--shadow)
 }
-.viz-tip .h { font-weight: 600; margin-bottom: 4px; }
-.viz-tip .r { display: grid; grid-template-columns: 12px 1fr auto auto auto; gap: 0 8px; align-items: center; }
-.viz-tip .r i { width: 10px; height: 3px; border-radius: 2px; }
-.viz-tip .r b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
-.viz-tip .hd { color: var(--text-secondary); }
-.viz-table { margin-top: 10px; font-size: 14px; }
-.viz-table summary { cursor: pointer; color: var(--text-secondary); }
-.viz-table { overflow-x: auto; }
-.viz-table table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums; }
-.viz-table th, .viz-table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.viz-table th:first-child, .viz-table td:first-child { text-align: left; }
-.viz-table th { font-weight: 600; color: var(--text-secondary); font-size: 13px; }
+.viz-tip .h { font-weight: 600; margin-bottom: 4px }
+.viz-tip .r { display: grid; grid-template-columns: 12px 1fr auto auto auto; gap: 0 8px; align-items: center }
+.viz-tip .r i { width: 10px; height: 3px; border-radius: 2px }
+.viz-tip .r b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right }
+.viz-tip .hd { color: var(--text-secondary) }
+.viz-table { margin-top: 12px; font-size: 14px; overflow-x: auto }
+.viz-table summary { cursor: pointer; color: var(--text-secondary) }
+.viz-table summary:hover { color: var(--vegam) }
+.viz-table table { border-collapse: collapse; width: 100%; margin-top: 8px; font-variant-numeric: tabular-nums }
+.viz-table th, .viz-table td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line) }
+.viz-table th:first-child, .viz-table td:first-child { text-align: left }
+.viz-table th { font-weight: 600; color: var(--text-secondary); font-size: 13px }
+
+@media (max-width: 820px) {
+  nav { min-height: 58px; gap: 16px }
+  .site { padding-left: 14px; font-size: 16px }
+  footer { flex-wrap: wrap; gap: 16px }
+}
+@media (max-width: 680px) {
+  nav a.section { display: none }
+  .actions { flex-wrap: wrap }
+}
+@media (max-width: 500px) {
+  .brand { font-size: 22px }
+  footer span { width: 100%; margin-right: 0 }
+}
+@media (prefers-reduced-motion: reduce) { :root { scroll-behavior: auto } }
