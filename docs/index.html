@@ -7,7 +7,7 @@
 <meta name="description" content="Install vegam_moveit, a MoveIt 2 Jazzy response adapter that times OMPL paths with Vegam: time-optimal, jerk-limited joint trajectories.">
 <link rel="canonical" href="https://moveit.vegam.fyi/">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="vegam">
 <meta property="og:title" content="vegam_moveit">
@@ -34,23 +34,42 @@
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap bar">
-    <a class="brand" href="./"><svg viewBox="10.5 10.5 42 39.5" class="brand-mark" aria-hidden="true"><path d="M19.54 22.97 C22.76 33.98 25.5 46 32 46 C39.5 46 42 30 46 18" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linecap="butt"/><circle cx="18" cy="18" r="5.5" fill="none" stroke="currentColor" stroke-width="3.6"/><circle cx="46" cy="18" r="6.4" fill="currentColor"/></svg>vegam_moveit</a>
-    <nav>
-      <a href="#install">Install</a>
-      <a href="#enable">Enable</a>
-      <a href="#profile">Jerk limits</a>
-      <a href="#demo">Demo</a>
-      <a href="https://github.com/hashb/vegam_moveit">GitHub</a>
-    </nav>
-  </div>
+<header>
+  <nav aria-label="Main">
+    <a class="brand" href="https://vegam.fyi/" aria-label="vegam home"><span class="vegam-logo" role="img" aria-label="vegam"></span></a>
+    <a class="site" href="./">MoveIt&nbsp;2</a>
+    <a class="section" href="#install">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg>
+      <span>Install</span>
+    </a>
+    <a class="section" href="#enable">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h4m4 0h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      <span>Enable</span>
+    </a>
+    <a class="section" href="#profile">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-5m5 5V5m5 11V8"/></svg>
+      <span>Jerk limits</span>
+    </a>
+    <a class="section" href="#demo">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z"/></svg>
+      <span>Demo</span>
+    </a>
+    <a href="https://github.com/hashb/vegam_moveit" aria-label="GitHub">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 22v-3.5c-4.5 1.5-5-2-7-2.5M15 22v-3.5c0-1-.2-1.8-.8-2.3 3.8-.4 6.8-1.9 6.8-6.6 0-1.4-.5-2.5-1.4-3.5.2-1 .2-2.3-.3-3.6-1.5 0-3 .8-4 1.5a14 14 0 0 0-6.6 0c-1-.7-2.5-1.5-4-1.5-.5 1.3-.5 2.6-.3 3.6A5 5 0 0 0 3 9.6c0 4.7 3 6.2 6.8 6.6-.6.5-.8 1.3-.8 2.3"/></svg>
+      <span>GitHub</span>
+    </a>
+    <button id="theme" aria-label="Change theme">
+      <svg viewBox="0 0 24 24" class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+      <svg viewBox="0 0 24 24" class="moon"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
+    </button>
+  </nav>
 </header>
 
-<main class="wrap">
+<main>
   <section class="hero">
     <h1>Jerk-limited, time-optimal trajectories for MoveIt&nbsp;2</h1>
     <p class="lede">
@@ -59,9 +78,12 @@
       <a href="https://vegam.fyi">Vegam</a>, returning positions, velocities and
       accelerations at your controller period.
     </p>
-  </section>
-
-  <figure class="video">
+    <div class="actions">
+      <a class="button primary" href="#install">Install <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
+      <a class="button" href="https://github.com/hashb/vegam_moveit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 22v-3.5c-4.5 1.5-5-2-7-2.5M15 22v-3.5c0-1-.2-1.8-.8-2.3 3.8-.4 6.8-1.9 6.8-6.6 0-1.4-.5-2.5-1.4-3.5.2-1 .2-2.3-.3-3.6-1.5 0-3 .8-4 1.5a14 14 0 0 0-6.6 0c-1-.7-2.5-1.5-4-1.5-.5 1.3-.5 2.6-.3 3.6A5 5 0 0 0 3 9.6c0 4.7 3 6.2 6.8 6.6-.6.5-.8 1.3-.8 2.3"/></svg>View on GitHub</a>
+    </div>
+    <p class="license"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 21.3a10 10 0 1 1 7.6 0l-2.5-6.2a3.35 3.35 0 1 0-2.6 0Z"/></svg> Open source <span>·</span> MIT</p>
+    <figure class="video">
     <video src="media/demo.mp4" poster="media/demo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
            aria-label="RViz recording: a Panda arm swings around an orange pillar, then moves to two random goals, along OMPL paths timed by vegam_moveit"></video>
     <figcaption>
@@ -72,7 +94,8 @@
       The blue ghosts are the timed trajectory. Recorded headless in Docker on Apple Silicon;
       see <a href="#demo">Run the demo</a>.
     </figcaption>
-  </figure>
+    </figure>
+  </section>
 
   <section id="install">
     <h2>Install</h2>
@@ -204,8 +227,13 @@ demo/record.sh /absolute/path/to/vegam   # writes docs/media/demo.mp4</code></pr
   </section>
 </main>
 
-<footer class="wrap foot">
-  <span>MIT licensed · <a href="https://github.com/hashb/vegam_moveit">hashb/vegam_moveit</a> · built on <a href="https://vegam.fyi">Vegam</a></span>
+<footer>
+  <a class="brand" href="https://vegam.fyi/" aria-label="vegam home"><span class="vegam-logo" role="img" aria-label="vegam"></span></a>
+  <span>vegam_moveit · MIT</span>
+  <a href="https://github.com/hashb/vegam_moveit">GitHub</a>
+  <a href="https://github.com/hashb/vegam_moveit/issues">Issues</a>
+  <a href="https://demos.vegam.fyi/">Demos</a>
+  <a href="https://hashb.github.io/vegam-topp3-dev/">Documentation</a>
 </footer>
 
 <script src="profile.js" defer></script>
