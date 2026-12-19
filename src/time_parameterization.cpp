@@ -71,10 +71,12 @@ vegam::LinearConstraintPtrs limits(const JointModelGroup& group, const MotionPla
   if ((require_jerk || jerk_count != 0) && jerk_count != n)
     throw std::invalid_argument("Set jerk limits for every active joint in joint_limits.yaml");
 
+  using vegam::constraint::Limits;
   vegam::LinearConstraintPtrs constraints{
-      std::make_shared<vegam::constraint::JointVelocity>(vmin, vmax),
-      std::make_shared<vegam::constraint::JointAcceleration>(amin, amax)};
-  if (jerk_count) constraints.push_back(std::make_shared<vegam::constraint::JointJerk>(jmin, jmax));
+      std::make_shared<vegam::constraint::JointVelocity>(Limits(vmin, vmax)),
+      std::make_shared<vegam::constraint::JointAcceleration>(Limits(amin, amax))};
+  if (jerk_count)
+    constraints.push_back(std::make_shared<vegam::constraint::JointJerk>(Limits(jmin, jmax)));
   return constraints;
 }
 
@@ -144,11 +146,11 @@ vegam::Vectors waypoints(const RobotTrajectory& input) {
 bool isBlendPiece(const vegam::PiecewisePolyPath& path, std::size_t piece) {
   const int degree = path.degree();
   if (degree < 2) return false;
-  return path.coefficients()[piece].topRows(degree - 1).cwiseAbs().maxCoeff() > 0.0;
+  return path.segmentCoefficients(piece).topRows(degree - 1).cwiseAbs().maxCoeff() > 0.0;
 }
 
 bool hasBlendedCorner(const vegam::PiecewisePolyPath& path) {
-  for (std::size_t k = 0; k < path.coefficients().size(); ++k) {
+  for (std::size_t k = 0; k < path.numSegments(); ++k) {
     if (isBlendPiece(path, k)) return true;
   }
   return false;
@@ -205,7 +207,7 @@ void samplePathForValidation(const RobotTrajectory& input, const vegam::Piecewis
 
   std::vector<double> raw_anchors;
   raw_anchors.reserve(breaks.size() * 2 + static_cast<std::size_t>(path.waypointPositions().size()));
-  for (std::size_t k = 0; k < path.coefficients().size(); ++k) {
+  for (std::size_t k = 0; k < path.numSegments(); ++k) {
     raw_anchors.push_back(breaks[k]);
     if (isBlendPiece(path, k)) {
       // Always include each C2 blend's midpoint (maximum corner deviation).
@@ -343,7 +345,7 @@ void parameterizePath(const RobotTrajectory& input, const MotionPlanRequest& req
   settings.cycle_time = period;
   settings.enforcement.tolerance = 1e-9;
   const auto result = vegam::plan(path, constraints, settings);
-  if (!result.ok()) throw std::runtime_error(result.message);
+  if (!result.ok()) throw std::runtime_error(result.data.message);
 
   RobotState state(input.getFirstWayPoint());
   state.zeroVelocities();
