@@ -453,7 +453,7 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
     // Always start from the planner's waypoints, never from a preceding blend.
     vegam::PiecewisePolyPathPtr path;
     try {
-      path = vegam::PiecewisePolyPath::blendedWaypoints(points, vegam::Vector::Constant(1, tolerance));
+      path = vegam::PiecewisePolyPath::blendedWaypoints(points, tolerance);
     } catch (const std::invalid_argument& e) {
       if (retries > 0) {
         throw std::runtime_error("Blended path still in collision after " +
