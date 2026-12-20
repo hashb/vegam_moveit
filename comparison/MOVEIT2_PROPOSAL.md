@@ -1,6 +1,6 @@
-# Proposal: Replacing MoveIt 2's TOTG Time Parameterizer with `vegam`
+# Proposal: Introducing `vegam` as an Experimental Time Parameterizer in MoveIt 2
 
-> **How to read this document:** It is structured in **five progressive layers**—from a 1-minute executive summary down to full benchmark tables, architecture details, and an upstream rollout plan split cleanly between **parity + core improvements** (required to replace TOTG) and **nice-to-have upgrades** (bonus capabilities).
+> **How to read this document:** It is structured in **five progressive layers**—from a 1-minute executive summary down to full benchmark tables, architecture details, and a recalibrated 3-stage adoption plan separating **experimental opt-in prerequisites**, **parity + robustness criteria to graduate to default** (replacing TOTG), and **nice-to-have upgrades** beyond TOTG.
 
 ---
 
@@ -8,7 +8,7 @@
 
 MoveIt 2 currently ships **one** built-in time parameterizer—Tobias Kunz's 2012 **TOTG**—which enforces neither jerk limits nor post-sampling kinematic limits. The documented workaround (chaining `AddRuckigTrajectorySmoothing` after TOTG) is fragile and actively breaks trajectories in MoveIt 2 Jazzy.
 
-[**vegam**](https://github.com/hashb/vegam) (integrated via [`vegam_moveit`](https://github.com/hashb/vegam_moveit)) is a lightweight, **Eigen-only C++17**, dual-licensed (**MIT / Apache-2.0**) replacement supporting both 2nd-order (`TOPPRA`) and native 3rd-order jerk-limited (`TOPPRA3`) time parameterization.
+[**vegam**](https://github.com/hashb/vegam) (integrated via [`vegam_moveit`](https://github.com/hashb/vegam_moveit)) is a lightweight, **Eigen-only C++17**, dual-licensed (**MIT / Apache-2.0**) time parameterizer supporting both 2nd-order (`TOPPRA`) and native 3rd-order jerk-limited (`TOPPRA3`) parameterization—proposed here as a **first-class experimental opt-in parameterizer** in MoveIt 2 alongside TOTG.
 
 ### Apples-to-Apples Headline Scorecard (MoveIt 2 Default `0.1 rad` Budget, Panda, Jazzy `2.12.4`)
 
@@ -25,6 +25,7 @@ MoveIt 2 currently ships **one** built-in time parameterizer—Tobias Kunz's 201
 ### Bottom Line
 - **Strictly feasible:** Every `vegam TOPPRA3` run stays `≤ 99.9%` of every velocity, acceleration, and jerk limit (reported *and* finite-difference) with exact zero start/end velocity and acceleration on a uniform `4.00 ms` grid.
 - **Faster when given the same `0.1 rad` budget**—and still faster or equal with **2.2×–3.4× lower RMS jerk** when locked to a tight `0.01 rad` budget (see Layer 4).
+- **Low-risk upstream ask:** Add `vegam` as a **first-class experimental opt-in parameterizer** (zero breaking changes to TOTG users), with an evidence-backed path to replacing TOTG + Ruckig once battle-tested across robots and controllers (see Layer 5).
 - **One command to reproduce in Docker** (fetches `vegam v0.0.2`, runs offline on `ros:jazzy`):
   ```bash
   ./comparison/run.sh
@@ -79,7 +80,7 @@ Rather than patching a 2012 phase-plane integrator and bolting a separate Ruckig
 
 1. **Smooth $C^2$ geometry:** `blendedWaypoints` rounds sharp corners with degree-6 $C^2$ polynomials; optional `collinear_tolerance` collapses dense near-collinear waypoints (such as `computeCartesianPath` output), and optional `smoothPath` removes curvature dips between blends.
 2. **Unified 2nd- and 3rd-order solver:** Uses `TOPPRA` automatically when no jerk limits are configured and `TOPPRA3` (sequential linear programming) natively when every active joint specifies `max_jerk`—no fragile two-stage post-pass.
-3. **Controller-rate output grid:** Quantizes duration to exact integer multiples of `sample_period` (e.g., `0.004 s` for 250 Hz), eliminating uneven final steps and `ros2_control` spline overshoot.
+3. **Controller-rate or sparse output grid:** Core `vegam` solves on a continuous piecewise-polynomial spline (`ConstAccel` / `QuinticSpline`) and certifies limits continuously. `vegam_moveit` defaults to `sample_period = 0.004 s` (250 Hz) for `ros2_control` streaming, while setting `sample_period = 0.1` already produces sparse TOTG-sized trajectories (quantized to exact integer multiples including the final step) without hidden inter-sample spikes or collision clipping.
 4. **Closed-loop safety validation:** Densely samples the blended path in joint space before solving, halves tolerances on interior collisions, and certifies every controller-rate output sample against velocity, acceleration, and jerk limits (`1e-6` margin) before returning success.
 
 | Property | TOTG (`moveit_core`) | TOTG + Ruckig | `vegam` (`vegam_moveit`) |
@@ -87,7 +88,7 @@ Rather than patching a 2012 phase-plane integrator and bolting a separate Ruckig
 | **Algorithm** | Kunz & Stilman (2012) | TOTG + segment-wise Ruckig | TOPP-RA (2nd) & TOPPRA3 SLP (3rd) |
 | **Blend continuity** | $C^1$ circular (curvature jumps) | Inherits TOTG's $C^1$ path | $C^2$ polynomial + `collinear_tolerance` + `smoothPath` |
 | **Native jerk limits** | No | Separate post-pass (`#2556`, `#3701`) | Yes — native TOPPRA3 |
-| **Output time grid** | `resample_dt` (default `0.1 s`), shorter final step | Can mutate individual `dt` unevenly | Exact uniform `cycle_time` incl. final step |
+| **Output time grid** | `resample_dt` (default `0.1 s`), shorter final step | Can mutate individual `dt` unevenly | Configurable uniform grid (`0.004 s` controller-rate or coarse `0.1 s`), incl. final step |
 | **180° reversals** | Rejected (`Path::create` fails) | Rejected | Supported natively |
 | **Collision check & retry** | None inside TOTG | None | Dense pre-solve check + tolerance halving + post-solve check |
 | **Post-sample limit check** | None | Clamps input only | Certifies every output tick (`1e-6` margin) |
@@ -161,7 +162,7 @@ Source: `move_group_interface_tutorial.cpp` (Plan 4), `eef_step = 0.01 m`, `max_
 
 #### Deep Dive: Why Dense Cartesian Waypoints Jittered with Default `col=1e-6` — and How `collinear_tolerance` + `smoothPath` Eliminates It
 
-`computeCartesianPath` turns each straight 3D Cartesian leg into a smooth joint-space arc sampled every `~0.033 rad` (bending `1.4°–1.9°` at every waypoint). With `collinear_tolerance = 1e-6`, `blendedWaypoints` keeps all ~74 tiny knots and inserts back-to-back degree-6 $C^2$ blends (92 segments), each forcing $q''(s) = 0$ at both ends—creating a **~60 Hz curvature washboard** (`0 ↔ 1.875 × κ_true`). Setting `collinear_tolerance = 0.005` collapses the tiny bends into 14 segments (cutting `TOPPRA3` RMS jerk from `61.9` → `32.4`, duration `2.528 s` → `2.252 s`, and solve time `20.19 ms` → `8.37 ms`), and adding `smoothPath` eliminates the 60 Hz sawtooth even on 2nd-order `TOPPRA` (`RMS jerk: 142.5 → 48.2`, fastest `0.01 rad` duration `2.196 s`).
+`computeCartesianPath` turns each straight 3D Cartesian leg into a smooth joint-space arc sampled every `~0.033 rad` (bending `1.4°–1.9°` at every waypoint). With `collinear_tolerance = 1e-6`, `blendedWaypoints` keeps all ~74 tiny knots and inserts back-to-back degree-6 $C^2$ blends (92 segments), each forcing $q''(s) = 0$ at both ends—creating a **~60 Hz curvature washboard** (`0 ↔ 1.875 × κ_true`). Setting `collinear_tolerance = 0.005` collapses the tiny bends into 14 segments (cutting `TOPPRA3` RMS jerk from `61.9` → `32.4`, duration `2.528 s` → `2.252 s`, and solve time `20.19 ms` → `8.37 ms`), and adding `smoothPath` eliminates the 60 Hz sawtooth even on 2nd-order `TOPPRA` (`RMS jerk: 142.5 → 48.2`, fastest `0.01 rad` duration `2.196 s`). Notably, `vegam_moveit`'s current `v0.0.2` defaults (`col=1e-6, smooth=0`) still hit this washboard (`2.528 s`, `20.19 ms`), while aggressive `col=0.05` trades `26.13–44.46 mm` EEF deviation for speed, and `col=0.005` hits the practical Cartesian sweet spot (`2.252 s`, `4.39 mm`, `32.4` RMS jerk)—motivating the default-tuning prerequisite in Layer 5.
 
 ![Plan 4 TOPPRA3 Before vs After Smoothing](results/plan4_smoothing_toppra3.png)
 
@@ -205,42 +206,52 @@ At MoveIt 2's default `0.1 rad` budget, `vegam TOPPRA3` is **faster** (`3.012–
 
 ---
 
-## Layer 5 — Upstream Adoption Plan: Parity + Improvements vs. Nice-to-Have
+## Layer 5 — Upstream Adoption Plan: Experimental Opt-In to Default
 
-To keep the path into `moveit/moveit2` pragmatic and reviewable, work is split cleanly into **Track A** (required to match and replace TOTG as default) and **Track B** (optional bonus capabilities already built into core `vegam`).
+Rather than asking MoveIt 2 to replace a 14-year-old default with a `v0.0.2` library overnight, the roadmap is staged in **three clear gates** grounded in `moveit/moveit2`'s `time_optimal_trajectory_generation.cpp` and `vegam v0.0.2` source. Notably, **every Stage 1 prerequisite lives in `vegam_moveit` (plus packaging and CI)—zero architectural changes to core `vegam` are required.**
 
-### Track A — Parity + Core Improvements *(Required to Replace TOTG as Default)*
+### Stage 1 — Prerequisites to Ship as an Experimental Parameterizer in MoveIt 2
+
+*Minimal bar for an upstream opt-in PR with zero breaking changes to TOTG users:*
+
+1. **Release `vegam` into ROS 2 `rosdistro`** (Rolling / Kilted / Jazzy) via bloom. Core `vegam` is Eigen-only C++17 and dual-licensed MIT / Apache-2.0 (`scripts/build_debs.sh` already builds `.deb` packages).
+2. **Expose a `trajectory_processing::TimeParameterization` C++ subclass (`vegam_moveit` only):** Implement all three `computeTimeStamps(...)` overloads—default model bounds, `velocity_limits`/`acceleration_limits` maps, and `moveit_msgs::msg::JointLimits` overrides—alongside `AddVegamTimeParameterization` so `computeCartesianPath`, MoveIt Task Constructor (MTC), and direct C++ callers can opt in. *(Scene-free overloads match TOTG's contract without `PlanningScene` retries; the response adapter retains dense scene-validated retries.)*
+3. **Sensible out-of-the-box handling of dense Cartesian paths (`vegam_moveit` only):** Avoid the `collinear_tolerance = 1e-6` curvature-washboard trap on `computeCartesianPath` outputs without sacrificing millimeter Cartesian accuracy (e.g., tie default `collinear_tolerance` conservatively to `blend_tolerance`, and document OMPL vs. Cartesian presets).
+4. **Tolerate encoder velocity noise on rest endpoints (`vegam_moveit` only):** TOTG silently overwrites `req.start_state` velocities with `0`, whereas `vegam_moveit` currently throws on `|v| > 1e-6 rad/s`. Make the rest-velocity threshold configurable (or looser with a warning) so routine `/joint_states` noise (`1e-5–1e-3 rad/s`) on stationary hardware does not spuriously reject plans.
+5. **Support partial `has_jerk_limits` configs (`vegam_moveit` only):** Core `vegam` already accepts `(-inf, +inf)` for unbounded axes (`bounds_helpers.hpp`, `toppra3_model.cpp`). Allow groups where only a subset of joints define `max_jerk` unless `require_jerk_limits` is explicitly enabled.
+6. **Multi-robot CI & fuzz suite:** Expand beyond the 5 Panda scenarios to prismatic joints, continuous joints wrapping across `±π`, mixed revolute + prismatic groups, tiny 2-waypoint moves, dense 500-waypoint Cartesian curves, and tight-clearance scenes to characterize `TOPPRA3` SLP convergence and eliminate unexpected failures.
+
+### Stage 2 — Parity + Robustness Criteria to Graduate from Experimental to Default *(Replacing TOTG)*
 
 **Already delivered today in `vegam` + `vegam_moveit`:**
 - Joint velocity & acceleration limits with MoveIt scaling-factor semantics (`0` = full scale, rejects out-of-range).
-- Native joint jerk limits via `TOPPRA3` with automatic `TOPPRA` fallback (and explicit failure on partial jerk configs).
+- Native joint jerk limits via `TOPPRA3` with automatic `TOPPRA` fallback.
 - $C^2$ polynomial corner blends + `collinear_tolerance` + optional `smoothPath`.
-- Uniform controller-rate `sample_period` output grid (including the final step).
-- Exact zero rest-to-rest endpoint velocities (and zero endpoint accelerations in `TOPPRA3`).
+- Configurable uniform output grid (`0.004 s` controller-rate or coarse `0.1 s`), including the final step.
+- Exact zero rest-to-rest endpoint velocities (and zero endpoint accelerations in `TOPPRA3`), fixing `#3014`.
 - Native 180° joint reversals (`#2600`) and continuous-joint unwinding without mutating the input trajectory.
 - Pre-solve dense collision checking, automatic tolerance-halving retries, and post-sampling limit certification (`#3849`).
 
-**Remaining parity items before replacing TOTG as default:**
-1. **Release `vegam` to ROS 2 rosdistro** (Jazzy / Kilted / Rolling) via bloom (Eigen-only, dual MIT / Apache-2.0; `scripts/build_debs.sh` already builds bloom `.deb`s).
-2. **Expose a `trajectory_processing::TimeParameterization` C++ subclass** alongside the `AddVegamTimeParameterization` response adapter so direct callers (`computeCartesianPath`, MoveIt Task Constructor, user nodes) can swap `TimeOptimalTrajectoryGeneration` in place.
-3. **Mimic-joint passthrough** so groups with mimic joints (e.g., parallel grippers) work cleanly without hitting `#3953`.
-4. **Non-zero initial/final joint velocities** (`#3460`, `#3535`) for online replanning and blended sequences.
-5. **Wire `req.max_cartesian_speed`** to core `vegam`'s `ToolVelocityNorm` constraint via MoveIt FK/Jacobian callbacks.
-6. **Multi-DOF joint support** or explicit fallback (`#774`).
+**Remaining parity + production-readiness items before replacing TOTG as default:**
+1. **Mimic-joint & passive-variable handling (`vegam_moveit` only):** Solve over independent active joints, fold mimic joint limits onto their parent active joint by `1 / |multiplier|`, and populate mimic states via `updateMimicJoints()`—cleanly avoiding TOTG's `#3953` indexing bug.
+2. **Adaptive sparse output mode (`vegam_moveit` only):** Because core `vegam` outputs a continuous spline (`Parameterizer::evalDerivatives`), add an optional Hermite-error-bounded sparse sampler (20–60 waypoints with sub-milliradian fidelity) for industrial drivers, DDS-over-Wi-Fi setups, and MTC pipelines that prefer compact trajectories over 250 Hz streams.
+3. **Community & hardware mileage:** Gather real-robot feedback as an opt-in experimental adapter across diverse arms (UR, Franka, KUKA, ABB) and both `ros2_control` and industrial drivers before evaluating a default switch.
 
-### Track B — Nice-to-Have Upgrades *(Beyond TOTG; Already Supported in Core `vegam`)*
+### Stage 3 — Nice-to-Have Upgrades *(Beyond TOTG — Not Blockers for Experimental or Default)*
 
-These are **not** blockers for replacing TOTG, and can be layered in incrementally once `vegam` is available in MoveIt 2:
-1. **Cartesian tool acceleration & jerk limits** (`ToolAccelerationNorm`, `ToolJerkNorm`) for delicate payloads and process applications (dispensing, welding, milling).
-2. **Dynamic joint torque & torque-rate limits** (`JointTorque`, `JointTorqueRate`) via KDL/Pinocchio inverse-dynamics callbacks.
-3. **Asymmetric and path-varying limits** (e.g., gravity-asymmetric axes or Cartesian slow zones).
-4. **Exact target-duration synchronization** for dual-arm or conveyor-synchronized moves.
-5. **Auto-tuned `collinear_tolerance` / `smoothPath` presets** (e.g., automatically switching heuristics when input paths come from `computeCartesianPath` vs sparse OMPL).
+**TOTG does not support any of these capabilities today either**, so none of them block experimental inclusion or parity graduation:
+1. **Native `req.max_cartesian_speed` (`vegam_moveit` only):** Wire to `vegam`'s existing `ToolVelocityNorm` constraint via MoveIt FK/Jacobian callbacks (MoveIt currently relies on a separate `LimitMaxCartesianLinkSpeed` post-adapter rather than TOTG).
+2. **Nonzero start/end joint velocities (`vegam` core + tangent lead-in):** Add optional boundary path velocities/accelerations to `vegam::PlanOptions` (a localized update in `TOPPRA`/`TOPPRA3`, plus a tangent-aligned lead-in blend when initial velocity is not collinear with the path). Neither TOTG (`#3535`, open PR `#3460`) nor `vegam` supports this today; adding it would be a net upgrade for online replanning and MoveIt Servo handoffs.
+3. **Multi-DOF joints:** Planar `(x, y, θ)` in `vegam_moveit`; floating `SE(3)` via a manifold `GeometricPath` subclass (still open in TOTG: `#774`).
+4. **Cartesian tool acceleration & jerk limits** (`ToolAccelerationNorm`, `ToolJerkNorm`) — already implemented in core `vegam`.
+5. **Dynamic joint torque & torque-rate limits** (`JointTorque`, `JointTorqueRate`) via KDL/Pinocchio inverse dynamics — already implemented in core `vegam`.
+6. **Asymmetric / path-varying limits & exact target-duration synchronization** — already implemented in core `vegam`.
+7. **Auto-tuned `collinear_tolerance` / `smoothPath` heuristics** adapting automatically to dense Cartesian vs. sparse OMPL paths.
 
 ### Recommended 3-Phase Rollout
-1. **Phase 1 — Package `vegam` in rosdistro.** Minimal dependency footprint (Eigen-only, C++17).
-2. **Phase 2 — Ship as opt-in adapter alongside TOTG.** Zero breaking changes; users enable it via `response_adapters` in `ompl_planning.yaml`.
-3. **Phase 3 — Close Track A parity items and evaluate as default.** Once direct `TimeParameterization` callers, mimic joints, non-zero endpoints, and `max_cartesian_speed` are covered, evaluate promoting `vegam` to MoveIt 2's default pipeline adapter.
+1. **Phase 1 — Rosdistro + Stage 1 experimental PR.** Publish `vegam` (Eigen-only, C++17) and add `vegam` as an opt-in experimental parameterizer alongside TOTG (zero breaking changes).
+2. **Phase 2 — Community soak + Stage 2 parity items.** Collect real-robot mileage, land mimic-joint support and adaptive sparse sampling, and track `TOPPRA3` convergence across diverse URDFs.
+3. **Phase 3 — Evaluate as default + layer in Stage 3 upgrades.** Reassess replacing TOTG + Ruckig as the default pipeline adapter once Stage 2 exits cleanly, then enable bonus `vegam` capabilities incrementally.
 
 ---
 

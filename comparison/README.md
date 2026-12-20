@@ -2,7 +2,7 @@
 
 Reproducible Docker benchmark and layered engineering proposal comparing MoveIt 2's default **TOTG**, **TOTG + Ruckig**, and [**`vegam`**](https://github.com/hashb/vegam) (`TOPPRA` and `TOPPRA3`) across **both** MoveIt 2's default tolerance (`0.1 rad`) and a tight precision budget (`0.01 rad`) on official MoveIt 2 Panda examples (ROS 2 Jazzy, MoveIt `2.12.4`, `vegam v0.0.2`).
 
-Read the full 5-layer proposal—starting from a 1-minute executive summary down to the issue audit, benchmark deep dive, and **Parity + Improvements** vs **Nice-to-Have** adoption plan—in **[`MOVEIT2_PROPOSAL.md`](MOVEIT2_PROPOSAL.md)**.
+Read the full 5-layer proposal—starting from a 1-minute executive summary down to the issue audit, benchmark deep dive, and the recalibrated **Experimental Prerequisites** → **Parity to Replace TOTG** → **Nice-to-Have Upgrades** roadmap—in **[`MOVEIT2_PROPOSAL.md`](MOVEIT2_PROPOSAL.md)**.
 
 ![MoveIt 2 Default Tolerance (0.1 rad) Comparison Summary](results/summary_comparison.png)
 
@@ -54,4 +54,4 @@ BLEND_TOLERANCE=0.005 ./comparison/run.sh  # change Tier 2 tight tolerance (defa
 | `plot_results.py` | Generates `results/summary.md` and all 6 comparison PNGs from `results/results.json` |
 | `benchmark_pkg/` | Standalone `ament_cmake` package (`compare_parameterizers` C++ executable) |
 | `results/` | Generated `results.json`, `summary.md`, and PNG charts |
-| `MOVEIT2_PROPOSAL.md` | Layered 5-part RFC-style proposal, issue audit, and Parity vs Nice-to-Have roadmap |
+| `MOVEIT2_PROPOSAL.md` | Layered 5-part RFC-style proposal for experimental opt-in adoption, issue audit, and 3-stage roadmap |
