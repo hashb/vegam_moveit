@@ -8,12 +8,14 @@ executing it. RViz runs on Xvfb with Mesa software rendering, so only Docker is
 needed (Apple Silicon or x86_64).
 
 ```bash
-demo/record.sh /absolute/path/to/vegam
+./demo/record.sh
 ```
 
-The argument is a git checkout of [vegam](https://github.com/hashb/vegam) (`v0.0.2` or newer).
-The script writes `docs/media/demo.mp4`, `demo-poster.jpg` and
-`trajectories.json` (used by the page's velocity chart).
+The script fetches [vegam](https://github.com/hashb/vegam) (`v0.0.2`) from
+GitHub automatically and writes `docs/media/demo.mp4`, `demo-poster.jpg` and
+`trajectories.json` (used by the page's velocity chart). To test a different
+version or local checkout, pass `VEGAM_REF=main ./demo/record.sh`,
+`VEGAM_SRC=../vegam ./demo/record.sh`, or `./demo/record.sh ../vegam`.
 
 | File | Role |
 | --- | --- |

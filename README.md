@@ -20,20 +20,47 @@ If every active joint in the group has jerk limits configured in
 (set `require_jerk_limits: true` to reject that). Partial jerk limits fail
 planning rather than silently ignoring configured bounds.
 
-## Building
+## Prerequisites
 
-Requires ROS 2 Jazzy and [vegam](https://github.com/hashb/vegam) (`v0.0.2` or newer):
+- **To use with MoveIt 2:** Ubuntu 24.04 with ROS 2 Jazzy, MoveIt 2, `colcon`,
+  and `rosdep`.
+- **To just try the RViz demo:** only Docker (Apple Silicon or x86_64).
+
+## Install from source
+
+Because `vegam` is not in rosdistro yet, clone both repositories into one
+colcon workspace:
 
 ```bash
+# 1. Source ROS 2 Jazzy and create a workspace
 source /opt/ros/jazzy/setup.bash
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
+
+# 2. Clone vegam (v0.0.2) and vegam_moveit
 git clone --branch v0.0.2 https://github.com/hashb/vegam.git src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
+# 3. Install dependencies, build, and verify
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --packages-up-to vegam_moveit --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
+ros2 pkg prefix vegam_moveit
+```
+
+## Install as Debian packages
+
+On Ubuntu 24.04, [`scripts/build_debs.sh`](scripts/build_debs.sh) builds
+`ros-jazzy-vegam` and `ros-jazzy-vegam-moveit` with bloom. It fetches `vegam`
+`v0.0.2` from GitHub automatically (override with `VEGAM_REF` or a local
+`VEGAM_SRC`):
+
+```bash
+git clone https://github.com/hashb/vegam_moveit.git
+cd vegam_moveit
+./scripts/build_debs.sh
+sudo apt install ./debs/ros-jazzy-vegam_*.deb ./debs/ros-jazzy-vegam-moveit_*.deb
+source /opt/ros/jazzy/setup.bash
 ```
 
 ## MoveIt configuration
@@ -70,10 +97,43 @@ Parameters are read under `<pipeline_namespace>.vegam.*` (for example
 
 Every active joint needs finite velocity and acceleration limits in the robot
 model. To enable TOPPRA3, also set `has_jerk_limits: true` and a positive
-`max_jerk` for every active joint in `config/joint_limits.yaml`. Request
-scaling factors (`max_velocity_scaling_factor`,
+`max_jerk` for every active joint in `config/joint_limits.yaml` (using your
+robot's own limits):
+
+```yaml
+joint_limits:
+  panda_joint1:
+    has_velocity_limits: true
+    max_velocity: 2.175
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_jerk_limits: true
+    max_jerk: 300.0
+```
+
+Request scaling factors (`max_velocity_scaling_factor`,
 `max_acceleration_scaling_factor`) follow MoveIt's convention where `0` means
 full scale and values outside `[0, 1]` are rejected.
+
+Rebuild and source your MoveIt config, restart `move_group` with the overlay
+sourced, select OMPL, and click **Plan** in RViz. The `move_group` log should
+show:
+
+```text
+Loaded adapter 'vegam_moveit/AddVegamTimeParameterization'
+Calling PlanningResponseAdapter 'Vegam time parameterization'
+```
+
+## Try the RViz demo (Docker only)
+
+```bash
+git clone https://github.com/hashb/vegam_moveit.git
+cd vegam_moveit
+./demo/record.sh   # fetches vegam v0.0.2 and writes docs/media/demo.mp4
+```
+
+See [demo/README.md](demo/README.md) for options (`VEGAM_REF`, `VEGAM_SRC`,
+`DEMO_MAX_JERK`, `DEMO_SEED`).
 
 ## Corner blending and collision checking
 

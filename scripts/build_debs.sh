@@ -1,9 +1,47 @@
 #!/usr/bin/env bash
 # Build ros-jazzy-vegam and ros-jazzy-vegam-moveit .debs locally on Ubuntu 24.04 (noble).
-# Usage: build_debs.sh /path/to/vegam /path/to/vegam_moveit [out_dir]
+# Usage:
+#   ./scripts/build_debs.sh                             # fetches vegam v0.0.2, outputs to ./debs
+#   ./scripts/build_debs.sh ./my-debs                   # custom output directory
+#   VEGAM_REF=main ./scripts/build_debs.sh              # use a different vegam tag or branch
+#   VEGAM_SRC=../vegam ./scripts/build_debs.sh          # use a local checkout of vegam
+#   ./scripts/build_debs.sh <vegam_dir> <moveit_dir> [out_dir]
 # Tested 2026-12-17 with ROS 2 Jazzy, MoveIt 2.12.4, bloom 0.14.4.
 set -euo pipefail
-VEGAM_SRC=$(realpath "$1"); MOVEIT_SRC=$(realpath "$2"); OUT=$(realpath -m "${3:-$PWD/debs}")
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+VEGAM_REPO=${VEGAM_REPO:-https://github.com/hashb/vegam.git}
+VEGAM_REF=${VEGAM_REF:-v0.0.2}
+VEGAM_SRC=${VEGAM_SRC:-}
+MOVEIT_SRC=$REPO
+OUT=$PWD/debs
+
+if [ "$#" -ge 2 ]; then
+  VEGAM_SRC=$(realpath "$1")
+  MOVEIT_SRC=$(realpath "$2")
+  OUT=$(realpath -m "${3:-$PWD/debs}")
+elif [ "$#" -eq 1 ]; then
+  if [ -d "$1/.git" ] && [ -f "$1/package.xml" ]; then
+    VEGAM_SRC=$(realpath "$1")
+  else
+    OUT=$(realpath -m "$1")
+  fi
+fi
+
+TMP_VEGAM=""
+cleanup() {
+  if [ -n "$TMP_VEGAM" ]; then
+    rm -rf "$TMP_VEGAM"
+  fi
+}
+trap cleanup EXIT
+
+if [ -z "$VEGAM_SRC" ]; then
+  TMP_VEGAM=$(mktemp -d)
+  echo "Fetching vegam ($VEGAM_REF) from $VEGAM_REPO..."
+  git clone --depth 1 --branch "$VEGAM_REF" "$VEGAM_REPO" "$TMP_VEGAM/vegam"
+  VEGAM_SRC=$TMP_VEGAM/vegam
+fi
+
 export DEBIAN_FRONTEND=noninteractive ROS_DISTRO=jazzy
 
 # 1. ROS apt repo + tools (skip if already set up)
