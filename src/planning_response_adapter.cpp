@@ -31,6 +31,7 @@ class AddVegamTimeParameterization final : public planning_interface::PlanningRe
     read("blend_tolerance", options_.blend_tolerance);
     read("collinear_tolerance", options_.collinear_tolerance);
     read("smooth_tolerance", options_.smooth_tolerance);
+    read("rest_velocity_tolerance", options_.rest_velocity_tolerance);
     read("max_blend_retries", options_.max_blend_retries);
     read("require_jerk_limits", options_.require_jerk_limits);
     read("max_solution_segment_length", options_.max_solution_segment_length);

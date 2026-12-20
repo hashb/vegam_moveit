@@ -15,10 +15,13 @@ pipeline after a geometric planner such as OMPL. It rounds polyline corners
 with C2 blends, validates the blended path against the planning scene, and
 computes a rest-to-rest trajectory sampled at your controller period.
 
-If every active joint in the group has jerk limits configured in
-`joint_limits.yaml`, vegam runs TOPPRA3. If none do, it falls back to TOPPRA
-(set `require_jerk_limits: true` to reject that). Partial jerk limits fail
-planning rather than silently ignoring configured bounds.
+If any active joint in the group has jerk limits configured in
+`joint_limits.yaml` (or via `moveit_msgs/JointLimits` overrides), vegam runs
+TOPPRA3—treating joints without jerk limits as unbounded (`±inf`) unless
+`require_jerk_limits: true` is set. If no active joint has jerk limits, it
+falls back to TOPPRA. Mimic joints are supported by folding their velocity,
+acceleration, jerk, and position bounds onto their parent active joint and
+propagating mimic positions, velocities, and accelerations in the output.
 
 ## Prerequisites
 
@@ -78,6 +81,9 @@ response_adapters:
 vegam:
   sample_period: 0.004
   blend_tolerance: 0.01
+  collinear_tolerance: 0.005
+  smooth_tolerance: 0.0
+  rest_velocity_tolerance: 0.001
   max_blend_retries: 3
   require_jerk_limits: false
 ```
@@ -87,18 +93,21 @@ Parameters are read under `<pipeline_namespace>.vegam.*` (for example
 
 | Parameter | Default | Description |
 |---|---|---|
-| `sample_period` | `0.004` | Output controller period in seconds. |
+| `sample_period` | `0.004` | Output controller period in seconds (use a coarser period such as `0.1` for sparse output). |
 | `blend_tolerance` | `0.01` | Per-joint corner rounding tolerance (rad or m, not Cartesian). |
-| `max_blend_retries` | `3` | Extra attempts with halved `blend_tolerance` on interior blend collisions (`0` disables retries). |
-| `require_jerk_limits` | `false` | Reject groups without jerk limits instead of falling back to TOPPRA. |
+| `collinear_tolerance` | `0.005` | Per-joint tolerance for collapsing nearly collinear intermediate waypoints before blending (clamped to `blend_tolerance`; `0` keeps all non-duplicate waypoints). Avoids curvature jitter on dense `computeCartesianPath` outputs. |
+| `smooth_tolerance` | `0.0` | Optional per-joint deviation tube (rad or m) for `vegam::smoothPath()` after blending (`0` disables smoothing). |
+| `rest_velocity_tolerance` | `0.001` | Max absolute endpoint velocity (rad/s or m/s) treated as rest, tolerating `/joint_states` encoder noise while rejecting moving starts or goals. |
+| `max_blend_retries` | `3` | Extra attempts with halved tolerances on interior blend or simplification collisions (`0` disables retries). |
+| `require_jerk_limits` | `false` | Reject groups unless every active joint has jerk limits configured. |
 | `longest_valid_segment_fraction` | `0.01` | Max joint-space validation step as a fraction of the group's extent. If omitted under `vegam`, inherits `<ns>.<group>.longest_valid_segment_fraction` when set. |
 | `max_solution_segment_length` | `0.0` | Optional absolute cap on the joint-space validation step (`0` = unset; required for unbounded prismatic joints). |
 | `minimum_waypoint_count` | `2` | Minimum number of states sampled along a non-stationary path during pre-parameterization validation. |
 
 Every active joint needs finite velocity and acceleration limits in the robot
-model. To enable TOPPRA3, also set `has_jerk_limits: true` and a positive
-`max_jerk` for every active joint in `config/joint_limits.yaml` (using your
-robot's own limits):
+model. To enable TOPPRA3, set `has_jerk_limits: true` and a positive
+`max_jerk` in `config/joint_limits.yaml` (using your robot's own limits);
+joints without jerk limits remain unbounded unless `require_jerk_limits: true`:
 
 ```yaml
 joint_limits:
@@ -113,7 +122,9 @@ joint_limits:
 
 Request scaling factors (`max_velocity_scaling_factor`,
 `max_acceleration_scaling_factor`) follow MoveIt's convention where `0` means
-full scale and values outside `[0, 1]` are rejected.
+full scale and values outside `[0, 1]` are rejected. `max_cartesian_speed` is
+enforced natively via `vegam::constraint::ToolVelocityNorm` on
+`cartesian_speed_limited_link` (or the group's last link if unset).
 
 Rebuild and source your MoveIt config, restart `move_group` with the overlay
 sourced, select OMPL, and click **Plan** in RViz. The `move_group` log should
@@ -160,10 +171,12 @@ vegam:
 
 ## Scope and limitations
 
-- Rest-to-rest motions for groups of single-DOF revolute or prismatic joints
-  (no mimic, passive, or multi-DOF joints).
-- Nonzero endpoint velocities (`> 1e-6`), moving joints outside the planning
-  group, `max_cartesian_speed > 0`, and `trajectory_constraints` are rejected.
+- Rest-to-rest motions for groups of single-DOF revolute, continuous, or
+  prismatic joints, including mimic joints whose root belongs to the group
+  (no passive non-mimic or multi-DOF joints).
+- Endpoint velocities exceeding `rest_velocity_tolerance` (default `1e-3`),
+  moving joints outside the planning group, and `trajectory_constraints` are
+  rejected.
 - Existing timestamps and intermediate derivatives are overwritten; repeated
   waypoints do not add dwells, and a stationary path becomes a one-period hold.
 - Paths requiring more than 100,000 validation or output intervals are
@@ -172,7 +185,10 @@ vegam:
 ## C++ API
 
 Link against `vegam_moveit::vegam_moveit` to call the parameterizer directly
-outside a `PlanningPipeline`:
+outside a `PlanningPipeline`, either with scene validation (`parameterize()`)
+or as a drop-in `trajectory_processing::TimeParameterization` subclass
+(`VegamTimeParameterization`) for `computeCartesianPath` and MoveIt Task
+Constructor:
 
 ```cmake
 find_package(vegam_moveit REQUIRED)
@@ -184,12 +200,22 @@ target_link_libraries(my_node PRIVATE vegam_moveit::vegam_moveit)
 
 vegam_moveit::Options options;
 options.require_jerk_limits = true;
+
+// Scene-validated API (throws on failure; input unchanged):
 auto timed = vegam_moveit::parameterize(input, request, scene, options);
+
+// Scene-free TimeParameterization API (matches TOTG's contract; returns bool):
+vegam_moveit::VegamTimeParameterization totg_dropin(options);
+bool ok = totg_dropin.computeTimeStamps(trajectory, vel_scale, acc_scale);
 ```
 
 `parameterize()` returns a new `RobotTrajectory` and throws on invalid input,
 solver failure, or failed scene validation. The response adapter catches
 exceptions, logs the message, and sets `INVALID_MOTION_PLAN`.
+`VegamTimeParameterization::computeTimeStamps()` supports all three MoveIt
+overloads (model defaults, velocity/acceleration maps, and
+`moveit_msgs/JointLimits` overrides including `has_jerk_limits`), logs errors,
+and leaves `trajectory` unchanged on failure.
 
 ## Tests
 
