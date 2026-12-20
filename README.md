@@ -7,8 +7,8 @@
 
 Install guide and an RViz demo: **[moveit.vegam.fyi](https://moveit.vegam.fyi)**
 
-MoveIt 2 (ROS 2 Jazzy) response adapter and C++ library for joint trajectory
-time parameterization with [Vegam](https://github.com/hashb/vegam).
+MoveIt 2 (ROS 2) planning response adapter and C++ library for joint trajectory
+time parameterization with [vegam](https://github.com/hashb/vegam) ([docs.vegam.fyi](https://docs.vegam.fyi/)).
 
 `vegam_moveit/AddVegamTimeParameterization` drops into a MoveIt planning
 pipeline after a geometric planner such as OMPL. It rounds polyline corners
@@ -16,26 +16,51 @@ with C2 blends, validates the blended path against the planning scene, and
 computes a rest-to-rest trajectory sampled at your controller period.
 
 If every active joint in the group has jerk limits configured in
-`joint_limits.yaml`, Vegam runs TOPPRA3. If none do, it falls back to TOPPRA
+`joint_limits.yaml`, vegam runs TOPPRA3. If none do, it falls back to TOPPRA
 (set `require_jerk_limits: true` to reject that). Partial jerk limits fail
 planning rather than silently ignoring configured bounds.
 
-## Building
+## Prerequisites
 
-Requires ROS 2 Jazzy and a C++17 checkout of [Vegam](https://github.com/hashb/vegam)
-that ships `package.xml` and exports `vegam::vegam` (symlink your local
-checkout into `src/vegam` until that branch is merged upstream):
+- **To use with MoveIt 2:** ROS 2 with MoveIt 2 (Jazzy or newer), `colcon`,
+  and `rosdep`.
+- **To just try the RViz demo:** only Docker (Apple Silicon or x86_64).
+
+## Install from source
+
+Because `vegam` is not in rosdistro yet, clone both repositories into one
+colcon workspace:
 
 ```bash
-source /opt/ros/jazzy/setup.bash
+# 1. Source ROS 2 and create a workspace
+source /opt/ros/jazzy/setup.bash   # replace jazzy with your ROS 2 distro
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
-ln -s /path/to/vegam src/vegam
+
+# 2. Clone vegam (v0.0.2) and vegam_moveit
+git clone --branch v0.0.2 https://github.com/hashb/vegam.git src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
+# 3. Install dependencies, build, and verify
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --packages-up-to vegam_moveit --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
+ros2 pkg prefix vegam_moveit
+```
+
+## Install as Debian packages
+
+On Ubuntu 24.04, [`scripts/build_debs.sh`](scripts/build_debs.sh) builds
+`ros-jazzy-vegam` and `ros-jazzy-vegam-moveit` with bloom. It fetches `vegam`
+`v0.0.2` from GitHub automatically (override with `VEGAM_REF` or a local
+`VEGAM_SRC`):
+
+```bash
+git clone https://github.com/hashb/vegam_moveit.git
+cd vegam_moveit
+./scripts/build_debs.sh
+sudo apt install ./debs/ros-jazzy-vegam_*.deb ./debs/ros-jazzy-vegam-moveit_*.deb
+source /opt/ros/jazzy/setup.bash
 ```
 
 ## MoveIt configuration
@@ -43,7 +68,7 @@ source install/setup.bash
 Merge [config/vegam.yaml](config/vegam.yaml) into your MoveIt config's pipeline
 file (usually `config/ompl_planning.yaml`), replacing
 `AddTimeOptimalParameterization` and any Ruckig smoothing entry in
-`response_adapters` while keeping `ValidateSolution` after Vegam:
+`response_adapters` while keeping `ValidateSolution` after vegam:
 
 ```yaml
 response_adapters:
@@ -72,16 +97,49 @@ Parameters are read under `<pipeline_namespace>.vegam.*` (for example
 
 Every active joint needs finite velocity and acceleration limits in the robot
 model. To enable TOPPRA3, also set `has_jerk_limits: true` and a positive
-`max_jerk` for every active joint in `config/joint_limits.yaml`. Request
-scaling factors (`max_velocity_scaling_factor`,
+`max_jerk` for every active joint in `config/joint_limits.yaml` (using your
+robot's own limits):
+
+```yaml
+joint_limits:
+  panda_joint1:
+    has_velocity_limits: true
+    max_velocity: 2.175
+    has_acceleration_limits: true
+    max_acceleration: 3.75
+    has_jerk_limits: true
+    max_jerk: 300.0
+```
+
+Request scaling factors (`max_velocity_scaling_factor`,
 `max_acceleration_scaling_factor`) follow MoveIt's convention where `0` means
 full scale and values outside `[0, 1]` are rejected.
+
+Rebuild and source your MoveIt config, restart `move_group` with the overlay
+sourced, select OMPL, and click **Plan** in RViz. The `move_group` log should
+show:
+
+```text
+Loaded adapter 'vegam_moveit/AddVegamTimeParameterization'
+Calling PlanningResponseAdapter 'Vegam time parameterization'
+```
+
+## Try the RViz demo (Docker only)
+
+```bash
+git clone https://github.com/hashb/vegam_moveit.git
+cd vegam_moveit
+./demo/record.sh   # fetches vegam v0.0.2 and writes docs/media/demo.mp4
+```
+
+See [demo/README.md](demo/README.md) for options (`VEGAM_REF`, `VEGAM_SRC`,
+`DEMO_MAX_JERK`, `DEMO_SEED`).
 
 ## Corner blending and collision checking
 
 Because corner rounding moves the path slightly off the planner's polyline,
 the geometric path is validated against the `PlanningScene` before running
-Vegam:
+vegam:
 
 1. Continuous joints are unwound, exact duplicate waypoints are removed, and
    `vegam::PiecewisePolyPath::blendedWaypoints` rounds the polyline corners.
@@ -95,9 +153,9 @@ Vegam:
    constraints, and goal constraints on those samples.
 4. If an interior sample on a blended path collides, `blend_tolerance` is
    halved and the path is rebuilt from the original waypoints without paying
-   for a Vegam solve on the colliding candidate. Endpoint failures, unblended
+   for a vegam solve on the colliding candidate. Endpoint failures, unblended
    or collinear paths, and non-collision failures fail immediately.
-5. Once a collision-free path is found, Vegam runs once and the controller-rate
+5. Once a collision-free path is found, vegam runs once and the controller-rate
    output is checked against joint limits and `PlanningScene::isPathValid`.
 
 ## Scope and limitations
