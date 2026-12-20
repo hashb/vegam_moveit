@@ -1165,6 +1165,8 @@ int main(int argc, char** argv) {
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
             opts.blend_tolerance = blend_tolerance;
+            // Explicit: the Options default is now 0.005, which would duplicate method 12.
+            opts.collinear_tolerance = 1e-6;
             opts.require_jerk_limits = false;
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
@@ -1176,6 +1178,8 @@ int main(int argc, char** argv) {
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
             opts.blend_tolerance = blend_tolerance;
+            // Explicit: the Options default is now 0.005, which would duplicate method 13.
+            opts.collinear_tolerance = 1e-6;
             opts.require_jerk_limits = true;
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
