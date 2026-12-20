@@ -1,28 +1,28 @@
 # MoveIt 2 TOTG vs `vegam` Comparison
 
-Reproducible Docker benchmark and engineering proposal comparing MoveIt 2's default **TOTG** time parameterizer, **TOTG + Ruckig**, and [**`vegam`**](https://github.com/hashb/vegam) (`TOPPRA` and `TOPPRA3`, with and without `collinear_tolerance` and `smoothPath`) on official MoveIt 2 Panda examples (ROS 2 Jazzy, MoveIt `2.12.4`, `vegam v0.0.2`).
+Reproducible Docker benchmark and layered engineering proposal comparing MoveIt 2's default **TOTG**, **TOTG + Ruckig**, and [**`vegam`**](https://github.com/hashb/vegam) (`TOPPRA` and `TOPPRA3`) across **both** MoveIt 2's default tolerance (`0.1 rad`) and a tight precision budget (`0.01 rad`) on official MoveIt 2 Panda examples (ROS 2 Jazzy, MoveIt `2.12.4`, `vegam v0.0.2`).
 
-Read the full technical case, `moveit/moveit2` issue audit, and dense-Cartesian smoothing analysis in **[`MOVEIT2_PROPOSAL.md`](MOVEIT2_PROPOSAL.md)**.
+Read the full 5-layer proposal—starting from a 1-minute executive summary down to the issue audit, benchmark deep dive, and **Parity + Improvements** vs **Nice-to-Have** adoption plan—in **[`MOVEIT2_PROPOSAL.md`](MOVEIT2_PROPOSAL.md)**.
 
-![MoveIt 2 Time Parameterizers Comparison Summary](results/summary_comparison.png)
+![MoveIt 2 Default Tolerance (0.1 rad) Comparison Summary](results/summary_comparison.png)
 
-## Headline Results
+## Headline Results (MoveIt 2 Default `0.1 rad` Budget)
 
-| Scenario | TOTG (matched, 250 Hz) | TOTG (matched) + Ruckig (default adapter) | `vegam` (TOPPRA3, `col=0.005`) | `vegam` (TOPPRA3, `col+smooth=0.005`) |
+| Scenario | TOTG (`tol=0.1, dt=0.004`) | TOTG + Ruckig (default adapter) | `vegam TOPPRA3` (`tol=0.1, col=0.05`) | `vegam TOPPRA3` (`tol=0.1, smooth=0.05`) |
 |---|---|---|---|---|
-| **Plan 6: OMPL (1.0×)** | `1.732 s` \| `114.7%` FD acc \| `1063.4 rad/s³` (354%) jerk | `1.759 s` \| `114.7%` FD acc \| `1063.4 rad/s³` (354%) jerk | **`1.748 s` \| `99.6%` acc \| `255.0 rad/s³` (85%) jerk** | **`1.748 s` \| `99.6%` acc \| `255.0 rad/s³` (85%) jerk** |
-| **Plan 6: OMPL (0.5×)** | `2.489 s` \| `116.0%` FD acc \| `265.9 rad/s³` (89%) jerk | `2.502 s` \| `116.0%` FD acc \| `265.9 rad/s³` (89%) jerk | **`2.508 s` \| `99.7%` acc \| `106.5 rad/s³` (35%) jerk** | **`2.508 s` \| `99.7%` acc \| `106.5 rad/s³` (35%) jerk** |
-| **Plan 4: Cartesian Triangle** | `2.318 s` \| `119.2%` FD acc \| `1313.2 rad/s³` (438%) \| RMS `72.3` | `2.362 s` \| `119.2%` FD acc \| `1313.2 rad/s³` (438%) \| RMS `71.7` | **`2.252 s` \| `99.9%` acc \| `298.3 rad/s³` (99%) \| RMS `32.4`** | **`2.332 s` \| `99.7%` acc \| `297.5 rad/s³` (99%) \| RMS `37.4`** |
-| **OMPL Pillar Avoidance (39 wps)** | `3.579 s` \| `125.0%` FD acc \| `1769.0 rad/s³` (590%) jerk | `3.618 s` \| `125.0%` FD acc \| `1769.0 rad/s³` (590%) jerk | **`3.512 s` \| `99.9%` acc \| `273.0 rad/s³` (91%) jerk** | **`3.484 s` \| `99.9%` acc \| `298.4 rad/s³` (99%) jerk** |
-| **180° Joint Reversal (cf. `#2600`)** | **FAIL** (`180 deg. turn not supported`) | **FAIL** | **`1.464 s` \| `99.8%` FD acc \| `291.1 rad/s³` (97%) jerk** | **`1.464 s` \| `99.6%` FD acc \| `298.0 rad/s³` (99%) jerk** |
+| **Plan 6: OMPL (1.0×)** | `1.730 s` · **112.8%** FD acc · **354%** jerk | `1.757 s` · **112.8%** FD acc · **354%** jerk | **`1.744 s` · 99.8% acc · 85% jerk** | **`1.744 s` · 99.8% acc · 85% jerk** |
+| **Plan 6: OMPL (0.5×)** | `2.485 s` · **118.6%** FD acc · 89% jerk | `2.499 s` · **118.6%** FD acc · 89% jerk | **`2.504 s` · 99.8% acc · 36% jerk** | **`2.504 s` · 99.8% acc · 36% jerk** |
+| **Plan 4: Cartesian Triangle** | `2.318 s` · **119.2%** FD acc · **438%** jerk | `2.362 s` · **119.2%** FD acc · **438%** jerk | **`1.976 s` · 99.7% acc · 96% jerk** | **`1.672 s` · 99.7% acc · 99% jerk** |
+| **OMPL Pillar (33 wps)** | `3.136 s` · **116.0%** FD acc · **486%** jerk | `3.186 s` · **1281.0%** acc · **3691%** jerk | **`3.064 s` · 99.8% acc · 91% jerk** | **`3.012 s` · 99.7% acc · 99% jerk** |
+| **180° Reversal (cf. `#2600`)** | **FAIL** (`180 deg. turn not supported`) | **FAIL** | **`1.324 s` · 99.9% acc · 99% jerk** | **`1.324 s` · 99.3% acc · 99% jerk** |
 
-Full tables and plots are in [`results/summary.md`](results/summary.md):
-- [`results/summary_comparison.png`](results/summary_comparison.png)
-- [`results/plan4_smoothing_toppra3.png`](results/plan4_smoothing_toppra3.png) (before vs after on Plan 4 — TOPPRA3)
-- [`results/plan4_smoothing_toppra.png`](results/plan4_smoothing_toppra.png) (before vs after on Plan 4 — 2nd-order TOPPRA)
-- [`results/plan4_cartesian_profiles.png`](results/plan4_cartesian_profiles.png)
-- [`results/plan6_ompl_profiles.png`](results/plan6_ompl_profiles.png)
-- [`results/ompl_pillar_profiles.png`](results/ompl_pillar_profiles.png)
+Full 15-method × 5-scenario tables (including the tight `0.01 rad` tier) and plots are in [`results/summary.md`](results/summary.md):
+- [`results/summary_comparison.png`](results/summary_comparison.png) (`0.1 rad` apples-to-apples overview with `0.1 rad tol` line)
+- [`results/plan4_cartesian_profiles.png`](results/plan4_cartesian_profiles.png) (Plan 4 comparing both `0.01` and `0.1 rad` tiers)
+- [`results/plan4_smoothing_toppra3.png`](results/plan4_smoothing_toppra3.png) (Plan 4 `0.01 rad` before vs after — TOPPRA3)
+- [`results/plan4_smoothing_toppra.png`](results/plan4_smoothing_toppra.png) (Plan 4 `0.01 rad` before vs after — 2nd-order TOPPRA)
+- [`results/plan6_ompl_profiles.png`](results/plan6_ompl_profiles.png) (`0.1 rad` tier)
+- [`results/ompl_pillar_profiles.png`](results/ompl_pillar_profiles.png) (`0.1 rad` tier)
 
 ## Reproduce with Docker
 
@@ -32,7 +32,7 @@ Only Docker (Apple Silicon or x86_64) and `git` are required:
 ./comparison/run.sh
 ```
 
-The script fetches `vegam v0.0.2` from GitHub, builds `vegam`, `vegam_moveit`, and `vegam_moveit_comparison` inside `ros:jazzy`, executes the benchmark offline (`--network none`), and regenerates everything under `comparison/results/`.
+The script fetches `vegam v0.0.2` from GitHub, builds `vegam`, `vegam_moveit`, and `vegam_moveit_comparison` inside `ros:jazzy`, executes all 15 methods × 5 scenarios offline (`--network none`), and regenerates everything under `comparison/results/`.
 
 ### Optional overrides
 
@@ -41,7 +41,7 @@ VEGAM_REF=main ./comparison/run.sh         # test a different vegam tag or branc
 VEGAM_SRC=../vegam ./comparison/run.sh     # build against a local vegam checkout
 OMPL_SEED=123 ./comparison/run.sh          # change the OMPL RNG seed
 SAMPLE_PERIOD=0.002 ./comparison/run.sh    # change controller period (default 0.004 s)
-BLEND_TOLERANCE=0.005 ./comparison/run.sh  # change blend/path tolerance (default 0.01 rad)
+BLEND_TOLERANCE=0.005 ./comparison/run.sh  # change Tier 2 tight tolerance (default 0.01 rad)
 ```
 
 ## Directory Layout
@@ -54,4 +54,4 @@ BLEND_TOLERANCE=0.005 ./comparison/run.sh  # change blend/path tolerance (defaul
 | `plot_results.py` | Generates `results/summary.md` and all 6 comparison PNGs from `results/results.json` |
 | `benchmark_pkg/` | Standalone `ament_cmake` package (`compare_parameterizers` C++ executable) |
 | `results/` | Generated `results.json`, `summary.md`, and PNG charts |
-| `MOVEIT2_PROPOSAL.md` | Full RFC-style proposal, `moveit/moveit2` issue audit, smoothing analysis, and adoption roadmap |
+| `MOVEIT2_PROPOSAL.md` | Layered 5-part RFC-style proposal, issue audit, and Parity vs Nice-to-Have roadmap |

@@ -1028,9 +1028,11 @@ int main(int argc, char** argv) {
       const auto raw_q = extractJointWaypoints(*sc.raw_path, group);
       const auto raw_eef = sampleRawEefPolyline(*sc.raw_path, group, kTipLink, 0.002);
 
+      // ================= Tier 1: MoveIt 2 default tolerance (0.1 rad) =================
+
       // 1. TOTG default (path_tolerance=0.1, resample_dt=0.1)
       sc.results.push_back(runMethod(
-          "totg_default", "TOTG (default: tol=0.1, dt=0.1)", sc, group, raw_q, raw_eef,
+          "totg_default", "TOTG (tol=0.1, dt=0.1)", sc, group, raw_q, raw_eef,
           [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             auto out = std::make_shared<RobotTrajectory>(in, true);
             trajectory_processing::TimeOptimalTrajectoryGeneration totg(0.1, 0.1);
@@ -1040,13 +1042,12 @@ int main(int argc, char** argv) {
             return out;
           }));
 
-      // 2. TOTG matched (path_tolerance=0.01, resample_dt=0.004)
+      // 2. TOTG default tolerance at 250 Hz controller rate (tol=0.1, dt=0.004)
       sc.results.push_back(runMethod(
-          "totg_matched", "TOTG (matched: tol=0.01, dt=0.004)", sc, group, raw_q, raw_eef,
+          "totg_01_250hz", "TOTG (tol=0.1, dt=0.004)", sc, group, raw_q, raw_eef,
           [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             auto out = std::make_shared<RobotTrajectory>(in, true);
-            trajectory_processing::TimeOptimalTrajectoryGeneration totg(blend_tolerance,
-                                                                        sample_period);
+            trajectory_processing::TimeOptimalTrajectoryGeneration totg(0.1, sample_period);
             if (!totg.computeTimeStamps(*out, sc.vel_scale, sc.acc_scale)) {
               throw std::runtime_error("TOTG computeTimeStamps returned false");
             }
@@ -1056,7 +1057,7 @@ int main(int argc, char** argv) {
       // 3. TOTG default + Ruckig smoothing (exact AddRuckigTrajectorySmoothing default:
       //    mitigate_overshoot = false)
       sc.results.push_back(runMethod(
-          "totg_default_ruckig", "TOTG (default) + Ruckig", sc, group, raw_q, raw_eef,
+          "totg_default_ruckig", "TOTG (tol=0.1, dt=0.1) + Ruckig", sc, group, raw_q, raw_eef,
           [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             auto out = std::make_shared<RobotTrajectory>(in, true);
             trajectory_processing::TimeOptimalTrajectoryGeneration totg(0.1, 0.1);
@@ -1070,10 +1071,78 @@ int main(int argc, char** argv) {
             return out;
           }));
 
-      // 4. TOTG matched + Ruckig smoothing (exact AddRuckigTrajectorySmoothing default:
-      //    mitigate_overshoot = false)
+      // 4. TOTG (tol=0.1, 250 Hz) + Ruckig smoothing
       sc.results.push_back(runMethod(
-          "totg_matched_ruckig", "TOTG (matched) + Ruckig", sc, group, raw_q, raw_eef,
+          "totg_01_ruckig", "TOTG (tol=0.1, dt=0.004) + Ruckig", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            auto out = std::make_shared<RobotTrajectory>(in, true);
+            trajectory_processing::TimeOptimalTrajectoryGeneration totg(0.1, sample_period);
+            if (!totg.computeTimeStamps(*out, sc.vel_scale, sc.acc_scale)) {
+              throw std::runtime_error("TOTG computeTimeStamps returned false");
+            }
+            if (!trajectory_processing::RuckigSmoothing::applySmoothing(
+                    *out, sc.vel_scale, sc.acc_scale)) {
+              throw std::runtime_error("RuckigSmoothing::applySmoothing returned false");
+            }
+            return out;
+          }));
+
+      // 5. vegam TOPPRA (2nd-order, tol=0.1: blend=0.1, col=0.05)
+      sc.results.push_back(runMethod(
+          "vegam_toppra_01", "vegam TOPPRA (tol=0.1, col=0.05)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            ScopedJerkToggle guard(model, group, false);
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = 0.1;
+            opts.collinear_tolerance = 0.05;
+            opts.require_jerk_limits = false;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // 6. vegam TOPPRA3 (3rd-order, tol=0.1: blend=0.1, col=0.05)
+      sc.results.push_back(runMethod(
+          "vegam_toppra3_01", "vegam TOPPRA3 (tol=0.1, col=0.05)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = 0.1;
+            opts.collinear_tolerance = 0.05;
+            opts.require_jerk_limits = true;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // 7. vegam TOPPRA3 (3rd-order, tol=0.1 smooth: blend=0.05, col=0.05, smooth=0.05)
+      sc.results.push_back(runMethod(
+          "vegam_toppra3_01_smooth", "vegam TOPPRA3 (tol=0.1, smooth=0.05)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = 0.05;
+            opts.collinear_tolerance = 0.05;
+            opts.smooth_tolerance = 0.05;
+            opts.require_jerk_limits = true;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // ================= Tier 2: Tight path tolerance (0.01 rad) =================
+
+      // 8. TOTG tight (path_tolerance=0.01, resample_dt=0.004)
+      sc.results.push_back(runMethod(
+          "totg_tight", "TOTG (tol=0.01, dt=0.004)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            auto out = std::make_shared<RobotTrajectory>(in, true);
+            trajectory_processing::TimeOptimalTrajectoryGeneration totg(blend_tolerance,
+                                                                        sample_period);
+            if (!totg.computeTimeStamps(*out, sc.vel_scale, sc.acc_scale)) {
+              throw std::runtime_error("TOTG computeTimeStamps returned false");
+            }
+            return out;
+          }));
+
+      // 9. TOTG tight + Ruckig smoothing
+      sc.results.push_back(runMethod(
+          "totg_tight_ruckig", "TOTG (tol=0.01, dt=0.004) + Ruckig", sc, group, raw_q, raw_eef,
           [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             auto out = std::make_shared<RobotTrajectory>(in, true);
             trajectory_processing::TimeOptimalTrajectoryGeneration totg(blend_tolerance,
@@ -1088,9 +1157,9 @@ int main(int argc, char** argv) {
             return out;
           }));
 
-      // 5. vegam TOPPRA (2nd-order: jerk limits temporarily disabled)
+      // 10. vegam TOPPRA (2nd-order, tight raw baseline: blend=0.01, col=1e-6)
       sc.results.push_back(runMethod(
-          "vegam_toppra", "vegam (TOPPRA, 2nd-order)", sc, group, raw_q, raw_eef,
+          "vegam_toppra_tight_raw", "vegam TOPPRA (tol=0.01, col=1e-6)", sc, group, raw_q, raw_eef,
           [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             ScopedJerkToggle guard(model, group, false);
             vegam_moveit::Options opts;
@@ -1100,10 +1169,10 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
-      // 6. vegam TOPPRA3 (3rd-order: Panda's unmodified joint_limits.yaml max_jerk=300)
+      // 11. vegam TOPPRA3 (3rd-order, tight raw baseline: blend=0.01, col=1e-6)
       sc.results.push_back(runMethod(
-          "vegam_toppra3", "vegam (TOPPRA3, jerk=300)", sc, group, raw_q, raw_eef,
-          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+          "vegam_toppra3_tight_raw", "vegam TOPPRA3 (tol=0.01, col=1e-6)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
             opts.blend_tolerance = blend_tolerance;
@@ -1111,10 +1180,10 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
-      // 7. vegam TOPPRA (2nd-order, collinear_tolerance=0.005)
+      // 12. vegam TOPPRA (2nd-order, tight col: blend=0.01, col=0.005)
       sc.results.push_back(runMethod(
-          "vegam_toppra_col", "vegam (TOPPRA, col=0.005)", sc, group, raw_q, raw_eef,
-          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+          "vegam_toppra_tight_col", "vegam TOPPRA (tol=0.01, col=0.005)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             ScopedJerkToggle guard(model, group, false);
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
@@ -1124,10 +1193,10 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
-      // 8. vegam TOPPRA3 (3rd-order, collinear_tolerance=0.005)
+      // 13. vegam TOPPRA3 (3rd-order, tight col: blend=0.01, col=0.005)
       sc.results.push_back(runMethod(
-          "vegam_toppra3_col", "vegam (TOPPRA3, col=0.005)", sc, group, raw_q, raw_eef,
-          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+          "vegam_toppra3_tight_col", "vegam TOPPRA3 (tol=0.01, col=0.005)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
             opts.blend_tolerance = blend_tolerance;
@@ -1136,10 +1205,10 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
-      // 9. vegam TOPPRA (2nd-order, blend=0.005 + col=0.005 + smoothPath=0.005)
+      // 14. vegam TOPPRA (2nd-order, tight smooth: blend=0.005, col=0.005, smooth=0.005)
       sc.results.push_back(runMethod(
-          "vegam_toppra_smooth", "vegam (TOPPRA, col+smooth=0.005)", sc, group, raw_q, raw_eef,
-          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+          "vegam_toppra_tight_smooth", "vegam TOPPRA (tol=0.01, smooth=0.005)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             ScopedJerkToggle guard(model, group, false);
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
@@ -1150,10 +1219,10 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
-      // 10. vegam TOPPRA3 (3rd-order, blend=0.005 + col=0.005 + smoothPath=0.005)
+      // 15. vegam TOPPRA3 (3rd-order, tight smooth: blend=0.005, col=0.005, smooth=0.005)
       sc.results.push_back(runMethod(
-          "vegam_toppra3_smooth", "vegam (TOPPRA3, col+smooth=0.005)", sc, group, raw_q, raw_eef,
-          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+          "vegam_toppra3_tight_smooth", "vegam TOPPRA3 (tol=0.01, smooth=0.005)", sc, group, raw_q,
+          raw_eef, [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
             vegam_moveit::Options opts;
             opts.sample_period = sample_period;
             opts.blend_tolerance = 0.005;

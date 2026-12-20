@@ -11,114 +11,165 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 STYLE = {
+    # Tier 1: MoveIt 2 default tolerance (0.1 rad)
     "totg_default": {
-        "label": "TOTG (default: tol=0.1, dt=0.1)",
-        "short": "TOTG\ndefault",
+        "label": "TOTG (tol=0.1, dt=0.1)",
+        "short": "TOTG\n0.1/0.1",
         "color": "#6e6e6e",
         "ls": "--",
         "lw": 1.6,
         "zorder": 2,
     },
-    "totg_matched": {
-        "label": "TOTG (matched: tol=0.01, dt=0.004)",
-        "short": "TOTG\nmatched",
+    "totg_01_250hz": {
+        "label": "TOTG (tol=0.1, dt=0.004)",
+        "short": "TOTG\n0.1/4ms",
         "color": "#0072B2",
         "ls": "-.",
         "lw": 1.5,
         "zorder": 3,
     },
     "totg_default_ruckig": {
-        "label": "TOTG (default) + Ruckig",
-        "short": "TOTG def\n+Ruckig",
+        "label": "TOTG (tol=0.1, dt=0.1) + Ruckig",
+        "short": "TOTG+R\n0.1/0.1",
         "color": "#E69F00",
         "ls": ":",
         "lw": 1.9,
         "zorder": 4,
     },
-    "totg_matched_ruckig": {
-        "label": "TOTG (matched) + Ruckig",
-        "short": "TOTG mat\n+Ruckig",
+    "totg_01_ruckig": {
+        "label": "TOTG (tol=0.1, dt=0.004) + Ruckig",
+        "short": "TOTG+R\n0.1/4ms",
         "color": "#D55E00",
         "ls": "-",
         "lw": 1.3,
         "alpha": 0.85,
         "zorder": 4,
     },
-    "vegam_toppra": {
-        "label": "vegam (TOPPRA, 2nd-order)",
-        "short": "vegam\nTOPPRA",
+    "vegam_toppra_01": {
+        "label": "vegam TOPPRA (tol=0.1, col=0.05)",
+        "short": "TOPPRA\n0.1",
         "color": "#CC79A7",
         "ls": "-",
         "lw": 1.7,
         "zorder": 5,
     },
-    "vegam_toppra3": {
-        "label": "vegam (TOPPRA3, jerk=300)",
-        "short": "vegam\nTOPPRA3",
-        "color": "#009E73",
-        "ls": "-",
-        "lw": 2.3,
-        "zorder": 6,
-    },
-    "vegam_toppra_col": {
-        "label": "vegam (TOPPRA, col=0.005)",
-        "short": "TOPPRA\ncol",
-        "color": "#7B3294",
-        "ls": "-",
-        "lw": 1.7,
-        "zorder": 5,
-    },
-    "vegam_toppra3_col": {
-        "label": "vegam (TOPPRA3, col=0.005)",
-        "short": "TOPPRA3\ncol",
+    "vegam_toppra3_01": {
+        "label": "vegam TOPPRA3 (tol=0.1, col=0.05)",
+        "short": "TOPPRA3\n0.1",
         "color": "#1B7837",
-        "ls": "-",
-        "lw": 2.0,
-        "zorder": 6,
-    },
-    "vegam_toppra_smooth": {
-        "label": "vegam (TOPPRA, col+smooth=0.005)",
-        "short": "TOPPRA\nsmooth",
-        "color": "#9E0142",
         "ls": "-",
         "lw": 2.1,
         "zorder": 6,
     },
-    "vegam_toppra3_smooth": {
-        "label": "vegam (TOPPRA3, col+smooth=0.005)",
-        "short": "TOPPRA3\nsmooth",
+    "vegam_toppra3_01_smooth": {
+        "label": "vegam TOPPRA3 (tol=0.1, smooth=0.05)",
+        "short": "TOPPRA3\n0.1 sm",
         "color": "#009E73",
         "ls": "-",
         "lw": 2.3,
         "zorder": 7,
     },
+    # Tier 2: Tight path tolerance (0.01 rad)
+    "totg_tight": {
+        "label": "TOTG (tol=0.01, dt=0.004)",
+        "short": "TOTG\n0.01",
+        "color": "#56B4E9",
+        "ls": "--",
+        "lw": 1.5,
+        "zorder": 3,
+    },
+    "totg_tight_ruckig": {
+        "label": "TOTG (tol=0.01, dt=0.004) + Ruckig",
+        "short": "TOTG+R\n0.01",
+        "color": "#A63603",
+        "ls": ":",
+        "lw": 1.6,
+        "zorder": 4,
+    },
+    "vegam_toppra_tight_raw": {
+        "label": "vegam TOPPRA (tol=0.01, col=1e-6)",
+        "short": "TOPPRA\n0.01 raw",
+        "color": "#E899B8",
+        "ls": "-",
+        "lw": 1.3,
+        "zorder": 2,
+    },
+    "vegam_toppra3_tight_raw": {
+        "label": "vegam TOPPRA3 (tol=0.01, col=1e-6)",
+        "short": "TOPPRA3\n0.01 raw",
+        "color": "#999999",
+        "ls": "-",
+        "lw": 1.3,
+        "zorder": 2,
+    },
+    "vegam_toppra_tight_col": {
+        "label": "vegam TOPPRA (tol=0.01, col=0.005)",
+        "short": "TOPPRA\n0.01 col",
+        "color": "#7B3294",
+        "ls": "-.",
+        "lw": 1.7,
+        "zorder": 5,
+    },
+    "vegam_toppra3_tight_col": {
+        "label": "vegam TOPPRA3 (tol=0.01, col=0.005)",
+        "short": "TOPPRA3\n0.01 col",
+        "color": "#2166AC",
+        "ls": "-.",
+        "lw": 1.9,
+        "zorder": 5,
+    },
+    "vegam_toppra_tight_smooth": {
+        "label": "vegam TOPPRA (tol=0.01, smooth=0.005)",
+        "short": "TOPPRA\n0.01 sm",
+        "color": "#9E0142",
+        "ls": "-",
+        "lw": 2.1,
+        "zorder": 6,
+    },
+    "vegam_toppra3_tight_smooth": {
+        "label": "vegam TOPPRA3 (tol=0.01, smooth=0.005)",
+        "short": "TOPPRA3\n0.01 sm",
+        "color": "#006837",
+        "ls": "-",
+        "lw": 2.2,
+        "zorder": 6,
+    },
 }
 
-METHOD_ORDER = [
+PLAN6_ORDER = [
     "totg_default",
-    "totg_matched",
+    "totg_01_250hz",
     "totg_default_ruckig",
-    "totg_matched_ruckig",
-    "vegam_toppra",
-    "vegam_toppra3",
+    "totg_01_ruckig",
+    "vegam_toppra_01",
+    "vegam_toppra3_01",
+]
+
+PILLAR_ORDER = [
+    "totg_default",
+    "totg_01_250hz",
+    "totg_01_ruckig",
+    "vegam_toppra_01",
+    "vegam_toppra3_01",
+    "vegam_toppra3_01_smooth",
 ]
 
 PLAN4_ORDER = [
-    "totg_default",
-    "totg_matched",
-    "totg_matched_ruckig",
-    "vegam_toppra_smooth",
-    "vegam_toppra3_col",
-    "vegam_toppra3_smooth",
+    "totg_01_250hz",
+    "totg_tight",
+    "totg_tight_ruckig",
+    "vegam_toppra3_tight_col",
+    "vegam_toppra3_01",
+    "vegam_toppra3_01_smooth",
 ]
 
 SUMMARY_ORDER = [
     "totg_default",
-    "totg_matched",
+    "totg_01_250hz",
     "totg_default_ruckig",
-    "totg_matched_ruckig",
-    "vegam_toppra3_col",
-    "vegam_toppra3_smooth",
+    "totg_01_ruckig",
+    "vegam_toppra3_01",
+    "vegam_toppra3_01_smooth",
 ]
 
 
@@ -208,11 +259,11 @@ def write_summary_md(data, out_path):
 
 
 def pick_joint_for_plot(scenario, joints, joint_limits):
-    """Pick the joint with the highest acceleration or jerk peak in TOTG matched/default."""
+    """Pick the joint with the highest acceleration or jerk peak in TOTG."""
     best_j = 0
     best_score = -1.0
     methods_by_name = {m["name"]: m for m in scenario["methods"] if m["success"]}
-    for ref_name in ("totg_matched", "totg_default"):
+    for ref_name in ("totg_01_250hz", "totg_tight", "totg_default"):
         if ref_name not in methods_by_name:
             continue
         m = methods_by_name[ref_name]
@@ -230,7 +281,7 @@ def pick_joint_for_plot(scenario, joints, joint_limits):
 
 def plot_scenario_profiles(scenario, meta, out_path, order=None):
     if order is None:
-        order = METHOD_ORDER
+        order = PLAN6_ORDER
     joints = meta["joints"]
     limits = meta["joint_limits"]
     j_idx = pick_joint_for_plot(scenario, joints, limits)
@@ -527,7 +578,17 @@ def plot_summary(data, out_path):
             else:
                 ax.set_ylim(0, max(145.0, max_finite * 1.22))
         if key == "max_joint_path_dev_rad":
-            ax.set_ylim(1e-5, 3e-2)
+            ax.set_ylim(1e-5, 2.5e-1)
+            ax.axhline(0.1, color="#555555", linestyle="--", linewidth=1.0, zorder=4)
+            ax.text(
+                n_sc - 0.45,
+                0.115,
+                "0.1 rad tol",
+                color="#555555",
+                fontsize=7.3,
+                ha="right",
+                va="bottom",
+            )
             for si, sc in enumerate(scenarios):
                 if sc.get("max_raw_chord_dev_rad", 0.0) < 1e-4 or sc["id"] == "issue2600_reversal":
                     ax.text(
@@ -560,8 +621,8 @@ def plot_summary(data, out_path):
         ax.spines["right"].set_visible(False)
 
     fig.suptitle(
-        "MoveIt 2 Time Parameterizers: TOTG vs TOTG+Ruckig vs vegam (Panda)",
-        fontsize=13.5,
+        "MoveIt 2 Default Tolerance (0.1 rad): TOTG vs TOTG+Ruckig vs vegam (Panda)",
+        fontsize=13.2,
         fontweight="bold",
         y=0.96,
     )
@@ -599,6 +660,7 @@ def main():
             sc_by_id["plan6_ompl_obstacle"],
             data["metadata"],
             os.path.join(out_dir, "plan6_ompl_profiles.png"),
+            order=PLAN6_ORDER,
         )
     if "plan4_cartesian_triangle" in sc_by_id:
         p4 = sc_by_id["plan4_cartesian_triangle"]
@@ -612,24 +674,24 @@ def main():
             p4,
             data["metadata"],
             os.path.join(out_dir, "plan4_smoothing_toppra3.png"),
-            "Plan 4 Cartesian Triangle: vegam TOPPRA3 Before vs After Smoothing",
+            "Plan 4 Cartesian Triangle: vegam TOPPRA3 Before vs After Smoothing (0.01 rad)",
             [
-                ("totg_matched", "TOTG (matched: tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
-                ("vegam_toppra3", "vegam TOPPRA3 — blended (col=1e-6) [before]", "#999999", "-", 1.3, 0.85, 2),
-                ("vegam_toppra3_col", "vegam TOPPRA3 — blended (col=0.005)", "#1B7837", "-.", 1.7, 0.95, 5),
-                ("vegam_toppra3_smooth", "vegam TOPPRA3 — blended + smoothPath (0.005+0.005)", "#009E73", "-", 2.3, 1.0, 6),
+                ("totg_tight", "TOTG (tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
+                ("vegam_toppra3_tight_raw", "vegam TOPPRA3 — blended (col=1e-6) [before]", "#999999", "-", 1.3, 0.85, 2),
+                ("vegam_toppra3_tight_col", "vegam TOPPRA3 — blended (col=0.005)", "#1B7837", "-.", 1.7, 0.95, 5),
+                ("vegam_toppra3_tight_smooth", "vegam TOPPRA3 — blended + smoothPath (0.005+0.005)", "#009E73", "-", 2.3, 1.0, 6),
             ],
         )
         plot_plan4_smoothing(
             p4,
             data["metadata"],
             os.path.join(out_dir, "plan4_smoothing_toppra.png"),
-            "Plan 4 Cartesian Triangle: vegam TOPPRA (2nd-order) Before vs After Smoothing",
+            "Plan 4 Cartesian Triangle: vegam TOPPRA (2nd-order) Before vs After Smoothing (0.01 rad)",
             [
-                ("totg_matched", "TOTG (matched: tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
-                ("vegam_toppra", "vegam TOPPRA — blended (col=1e-6) [before]", "#E899B8", "-", 1.2, 0.85, 2),
-                ("vegam_toppra_col", "vegam TOPPRA — blended (col=0.005)", "#7B3294", "-.", 1.7, 0.9, 5),
-                ("vegam_toppra_smooth", "vegam TOPPRA — blended + smoothPath (0.005+0.005)", "#9E0142", "-", 2.2, 1.0, 6),
+                ("totg_tight", "TOTG (tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
+                ("vegam_toppra_tight_raw", "vegam TOPPRA — blended (col=1e-6) [before]", "#E899B8", "-", 1.2, 0.85, 2),
+                ("vegam_toppra_tight_col", "vegam TOPPRA — blended (col=0.005)", "#7B3294", "-.", 1.7, 0.9, 5),
+                ("vegam_toppra_tight_smooth", "vegam TOPPRA — blended + smoothPath (0.005+0.005)", "#9E0142", "-", 2.2, 1.0, 6),
             ],
         )
     if "ompl_pillar_avoidance" in sc_by_id:
@@ -637,6 +699,7 @@ def main():
             sc_by_id["ompl_pillar_avoidance"],
             data["metadata"],
             os.path.join(out_dir, "ompl_pillar_profiles.png"),
+            order=PILLAR_ORDER,
         )
     plot_summary(data, os.path.join(out_dir, "summary_comparison.png"))
 
