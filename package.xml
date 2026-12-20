@@ -2,10 +2,12 @@
 <package format="3">
   <name>vegam_moveit</name>
   <version>0.1.0</version>
-  <description>Vegam joint trajectory time parameterization for MoveIt 2.</description>
+  <description>vegam joint trajectory time parameterization for MoveIt 2.</description>
   <maintainer email="chenna@outlook.com">Chenna Kautilya</maintainer>
   <license>MIT</license>
+  <url type="website">https://moveit.vegam.fyi/</url>
   <url type="repository">https://github.com/hashb/vegam_moveit</url>
+  <url type="bugtracker">https://github.com/hashb/vegam_moveit/issues</url>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>moveit_core</depend>
   <depend>pluginlib</depend>

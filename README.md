@@ -8,7 +8,7 @@
 Install guide and an RViz demo: **[moveit.vegam.fyi](https://moveit.vegam.fyi)**
 
 MoveIt 2 (ROS 2 Jazzy) response adapter and C++ library for joint trajectory
-time parameterization with [Vegam](https://github.com/hashb/vegam).
+time parameterization with [vegam](https://github.com/hashb/vegam) ([docs.vegam.fyi](https://docs.vegam.fyi/)).
 
 `vegam_moveit/AddVegamTimeParameterization` drops into a MoveIt planning
 pipeline after a geometric planner such as OMPL. It rounds polyline corners
@@ -16,20 +16,18 @@ with C2 blends, validates the blended path against the planning scene, and
 computes a rest-to-rest trajectory sampled at your controller period.
 
 If every active joint in the group has jerk limits configured in
-`joint_limits.yaml`, Vegam runs TOPPRA3. If none do, it falls back to TOPPRA
+`joint_limits.yaml`, vegam runs TOPPRA3. If none do, it falls back to TOPPRA
 (set `require_jerk_limits: true` to reject that). Partial jerk limits fail
 planning rather than silently ignoring configured bounds.
 
 ## Building
 
-Requires ROS 2 Jazzy and a C++17 checkout of [Vegam](https://github.com/hashb/vegam)
-that ships `package.xml` and exports `vegam::vegam` (symlink your local
-checkout into `src/vegam` until that branch is merged upstream):
+Requires ROS 2 Jazzy and [vegam](https://github.com/hashb/vegam) (`v0.0.2` or newer):
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
-ln -s /path/to/vegam src/vegam
+git clone --branch v0.0.2 https://github.com/hashb/vegam.git src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
 rosdep update
@@ -43,7 +41,7 @@ source install/setup.bash
 Merge [config/vegam.yaml](config/vegam.yaml) into your MoveIt config's pipeline
 file (usually `config/ompl_planning.yaml`), replacing
 `AddTimeOptimalParameterization` and any Ruckig smoothing entry in
-`response_adapters` while keeping `ValidateSolution` after Vegam:
+`response_adapters` while keeping `ValidateSolution` after vegam:
 
 ```yaml
 response_adapters:
@@ -81,7 +79,7 @@ full scale and values outside `[0, 1]` are rejected.
 
 Because corner rounding moves the path slightly off the planner's polyline,
 the geometric path is validated against the `PlanningScene` before running
-Vegam:
+vegam:
 
 1. Continuous joints are unwound, exact duplicate waypoints are removed, and
    `vegam::PiecewisePolyPath::blendedWaypoints` rounds the polyline corners.
@@ -95,9 +93,9 @@ Vegam:
    constraints, and goal constraints on those samples.
 4. If an interior sample on a blended path collides, `blend_tolerance` is
    halved and the path is rebuilt from the original waypoints without paying
-   for a Vegam solve on the colliding candidate. Endpoint failures, unblended
+   for a vegam solve on the colliding candidate. Endpoint failures, unblended
    or collinear paths, and non-collision failures fail immediately.
-5. Once a collision-free path is found, Vegam runs once and the controller-rate
+5. Once a collision-free path is found, vegam runs once and the controller-rate
    output is checked against joint limits and `PlanningScene::isPathValid`.
 
 ## Scope and limitations

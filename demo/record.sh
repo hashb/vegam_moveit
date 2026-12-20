@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Record the RViz demo in Docker and write it into the Pages site (docs/media).
 # Usage: demo/record.sh /path/to/vegam [out_dir]
-#   /path/to/vegam is a git checkout of the C++ Vegam library (with package.xml).
+#   /path/to/vegam is a git checkout of the C++ vegam library (v0.0.2 or newer).
 # Needs only Docker; works on Apple Silicon and x86_64 hosts.
 set -euo pipefail
 VEGAM_SRC=$(cd "$1" && pwd)
