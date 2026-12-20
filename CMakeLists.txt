@@ -7,7 +7,15 @@ find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(vegam CONFIG REQUIRED)
 
-add_library(vegam_moveit SHARED src/time_parameterization.cpp)
+add_library(vegam_moveit SHARED
+  src/blending.cpp
+  src/cartesian_speed.cpp
+  src/group_layout.cpp
+  src/joint_limits.cpp
+  src/path_validation.cpp
+  src/time_parameterization.cpp
+  src/timing.cpp
+  src/waypoints.cpp)
 target_compile_features(vegam_moveit PUBLIC cxx_std_17)
 target_include_directories(vegam_moveit PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
