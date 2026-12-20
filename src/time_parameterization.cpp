@@ -394,6 +394,10 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
   if (!std::isfinite(options.sample_period) || options.sample_period < 1e-9 ||
       !std::isfinite(options.blend_tolerance) || options.blend_tolerance <= 0)
     throw std::invalid_argument("Expected a sample period >= 1 ns and a positive blend tolerance");
+  if (!std::isfinite(options.collinear_tolerance) || options.collinear_tolerance < 0.0)
+    throw std::invalid_argument("collinear_tolerance must be finite and nonnegative");
+  if (!std::isfinite(options.smooth_tolerance) || options.smooth_tolerance < 0.0)
+    throw std::invalid_argument("smooth_tolerance must be finite and nonnegative");
   if (!std::isfinite(options.longest_valid_segment_fraction) ||
       options.longest_valid_segment_fraction <= 0.0 ||
       options.longest_valid_segment_fraction > 1.0)
@@ -429,6 +433,8 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
 
   const double max_step = longestValidSegment(*group, options);
   double tolerance = options.blend_tolerance;
+  double collinear_tol = options.collinear_tolerance;
+  double smooth_tol = options.smooth_tolerance;
 
   auto checkValidationFailure = [&](const RobotTrajectory& checked,
                                     const std::vector<std::size_t>& invalid, bool has_blend,
@@ -453,7 +459,9 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
     // Always start from the planner's waypoints, never from a preceding blend.
     vegam::PiecewisePolyPathPtr path;
     try {
-      path = vegam::PiecewisePolyPath::blendedWaypoints(points, tolerance);
+      vegam::BlendedWaypointsOptions blend_opts;
+      blend_opts.collinear_tolerance = std::min(collinear_tol, tolerance);
+      path = vegam::PiecewisePolyPath::blendedWaypoints(points, tolerance, blend_opts);
     } catch (const std::invalid_argument& e) {
       if (retries > 0) {
         throw std::runtime_error("Blended path still in collision after " +
@@ -462,7 +470,19 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
       throw;
     }
 
-    const bool has_blend = hasBlendedCorner(*path);
+    const bool blended_corner = hasBlendedCorner(*path);
+    bool has_blend = blended_corner ||
+                     (std::min(collinear_tol, tolerance) > 1e-6 &&
+                      path->numSegments() + 1 < points.size());
+
+    if (smooth_tol > 0.0 && blended_corner) {
+      auto smoothed =
+          std::dynamic_pointer_cast<vegam::PiecewisePolyPath>(vegam::smoothPath(path, smooth_tol));
+      if (!smoothed)
+        throw std::runtime_error("vegam::smoothPath did not return a PiecewisePolyPath");
+      path = std::move(smoothed);
+      has_blend = has_blend || hasBlendedCorner(*path);
+    }
 
     // Densely sample and validate the interpolated geometric path before running Vegam.
     RobotTrajectory path_samples(input.getRobotModel(), group);
@@ -472,6 +492,8 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
                            group->getName(), false, &invalid)) {
       checkValidationFailure(path_samples, invalid, has_blend, retries);
       tolerance *= 0.5;
+      collinear_tol *= 0.5;
+      smooth_tol *= 0.5;
       continue;
     }
 
@@ -483,6 +505,8 @@ robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
 
     checkValidationFailure(*output, invalid, has_blend, retries);
     tolerance *= 0.5;
+    collinear_tol *= 0.5;
+    smooth_tol *= 0.5;
   }
 }
 }  // namespace vegam_moveit

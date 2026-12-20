@@ -635,4 +635,51 @@ TEST_F(Panda, UnwrapsContinuousJointsWithoutChangingTheInput) {
   EXPECT_NEAR(out->getLastWayPoint().getVariablePosition(name), 2 * std::acos(-1.) - 3.1, 1e-9);
   EXPECT_EQ(input.getLastWayPoint().getVariablePosition(name), -3.1);
 }
+
+TEST_F(Panda, ValidatesAndAppliesCollinearAndSmoothTolerances) {
+  vegam_moveit::Options opts;
+  opts.collinear_tolerance = -1e-3;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.collinear_tolerance = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.collinear_tolerance = 1e-6;
+  opts.smooth_tolerance = -1e-3;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.smooth_tolerance = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+
+  // Build a dense gently curved Panda path simulating computeCartesianPath output.
+  RobotTrajectory curved(model, group);
+  RobotState state = path->getFirstWayPoint();
+  for (int i = 0; i <= 20; ++i) {
+    const double u = static_cast<double>(i) / 20.0;
+    state.setVariablePosition("panda_joint1", 0.6 * u);
+    state.setVariablePosition("panda_joint2", -0.785 + 0.15 * std::sin(3.141592653589793 * u));
+    state.setVariablePosition("panda_joint4", -2.356 + 0.25 * u);
+    state.update();
+    curved.addSuffixWayPoint(state, 0.0);
+  }
+
+  for (bool use_smooth : {false, true}) {
+    vegam_moveit::Options run_opts;
+    run_opts.blend_tolerance = use_smooth ? 0.005 : 0.01;
+    run_opts.collinear_tolerance = 0.005;
+    run_opts.smooth_tolerance = use_smooth ? 0.005 : 0.0;
+    auto out = parameterize(curved, req, *scene, run_opts);
+    ASSERT_GT(out->getWayPointCount(), 2u);
+    EXPECT_TRUE(scene->isPathValid(*out, "panda_arm"));
+    for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+      const auto& s = out->getWayPoint(i);
+      for (const auto& name : group->getVariableNames()) {
+        EXPECT_LE(std::abs(s.getVariableVelocity(name)), 1.0001);
+        EXPECT_LE(std::abs(s.getVariableAcceleration(name)), 2.0001);
+        if (i > 0) {
+          const double da = s.getVariableAcceleration(name) -
+                            out->getWayPoint(i - 1).getVariableAcceleration(name);
+          EXPECT_LE(std::abs(da) / 0.004, 20.01);
+        }
+      }
+    }
+  }
+}
 }  // namespace

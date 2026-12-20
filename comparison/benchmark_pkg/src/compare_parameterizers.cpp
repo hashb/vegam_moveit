@@ -1111,6 +1111,58 @@ int main(int argc, char** argv) {
             return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
           }));
 
+      // 7. vegam TOPPRA (2nd-order, collinear_tolerance=0.005)
+      sc.results.push_back(runMethod(
+          "vegam_toppra_col", "vegam (TOPPRA, col=0.005)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            ScopedJerkToggle guard(model, group, false);
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = blend_tolerance;
+            opts.collinear_tolerance = 0.005;
+            opts.require_jerk_limits = false;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // 8. vegam TOPPRA3 (3rd-order, collinear_tolerance=0.005)
+      sc.results.push_back(runMethod(
+          "vegam_toppra3_col", "vegam (TOPPRA3, col=0.005)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = blend_tolerance;
+            opts.collinear_tolerance = 0.005;
+            opts.require_jerk_limits = true;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // 9. vegam TOPPRA (2nd-order, blend=0.005 + col=0.005 + smoothPath=0.005)
+      sc.results.push_back(runMethod(
+          "vegam_toppra_smooth", "vegam (TOPPRA, col+smooth=0.005)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            ScopedJerkToggle guard(model, group, false);
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = 0.005;
+            opts.collinear_tolerance = 0.005;
+            opts.smooth_tolerance = 0.005;
+            opts.require_jerk_limits = false;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
+      // 10. vegam TOPPRA3 (3rd-order, blend=0.005 + col=0.005 + smoothPath=0.005)
+      sc.results.push_back(runMethod(
+          "vegam_toppra3_smooth", "vegam (TOPPRA3, col+smooth=0.005)", sc, group, raw_q, raw_eef,
+          [&](const RobotTrajectory& in) -> RobotTrajectoryPtr {
+            vegam_moveit::Options opts;
+            opts.sample_period = sample_period;
+            opts.blend_tolerance = 0.005;
+            opts.collinear_tolerance = 0.005;
+            opts.smooth_tolerance = 0.005;
+            opts.require_jerk_limits = true;
+            return vegam_moveit::parameterize(in, sc.req, *sc.scene, opts);
+          }));
+
       for (const auto& m : sc.results) {
         if (!m.success) {
           std::cout << "  [" << m.name << "] FAILED: " << m.error << "\n";

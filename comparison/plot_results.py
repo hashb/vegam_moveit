@@ -60,6 +60,38 @@ STYLE = {
         "lw": 2.3,
         "zorder": 6,
     },
+    "vegam_toppra_col": {
+        "label": "vegam (TOPPRA, col=0.005)",
+        "short": "TOPPRA\ncol",
+        "color": "#7B3294",
+        "ls": "-",
+        "lw": 1.7,
+        "zorder": 5,
+    },
+    "vegam_toppra3_col": {
+        "label": "vegam (TOPPRA3, col=0.005)",
+        "short": "TOPPRA3\ncol",
+        "color": "#1B7837",
+        "ls": "-",
+        "lw": 2.0,
+        "zorder": 6,
+    },
+    "vegam_toppra_smooth": {
+        "label": "vegam (TOPPRA, col+smooth=0.005)",
+        "short": "TOPPRA\nsmooth",
+        "color": "#9E0142",
+        "ls": "-",
+        "lw": 2.1,
+        "zorder": 6,
+    },
+    "vegam_toppra3_smooth": {
+        "label": "vegam (TOPPRA3, col+smooth=0.005)",
+        "short": "TOPPRA3\nsmooth",
+        "color": "#009E73",
+        "ls": "-",
+        "lw": 2.3,
+        "zorder": 7,
+    },
 }
 
 METHOD_ORDER = [
@@ -69,6 +101,24 @@ METHOD_ORDER = [
     "totg_matched_ruckig",
     "vegam_toppra",
     "vegam_toppra3",
+]
+
+PLAN4_ORDER = [
+    "totg_default",
+    "totg_matched",
+    "totg_matched_ruckig",
+    "vegam_toppra_smooth",
+    "vegam_toppra3_col",
+    "vegam_toppra3_smooth",
+]
+
+SUMMARY_ORDER = [
+    "totg_default",
+    "totg_matched",
+    "totg_default_ruckig",
+    "totg_matched_ruckig",
+    "vegam_toppra3_col",
+    "vegam_toppra3_smooth",
 ]
 
 
@@ -178,7 +228,9 @@ def pick_joint_for_plot(scenario, joints, joint_limits):
     return best_j
 
 
-def plot_scenario_profiles(scenario, meta, out_path):
+def plot_scenario_profiles(scenario, meta, out_path, order=None):
+    if order is None:
+        order = METHOD_ORDER
     joints = meta["joints"]
     limits = meta["joint_limits"]
     j_idx = pick_joint_for_plot(scenario, joints, limits)
@@ -195,7 +247,7 @@ def plot_scenario_profiles(scenario, meta, out_path):
     max_abs_acc = amax
     max_abs_jerk = jmax
 
-    for name in METHOD_ORDER:
+    for name in order:
         if name not in methods_by_name:
             continue
         m = methods_by_name[name]
@@ -288,10 +340,102 @@ def plot_scenario_profiles(scenario, meta, out_path):
     print(f"Wrote {out_path}")
 
 
+def plot_plan4_smoothing(scenario, meta, out_path, title, series):
+    """Focused 4-curve before/after plot on Plan 4 (panda_joint7)."""
+    joints = meta["joints"]
+    limits = meta["joint_limits"]
+    j_idx = joints.index("panda_joint7") if "panda_joint7" in joints else pick_joint_for_plot(scenario, joints, limits)
+    jname = joints[j_idx]
+    vmax = limits[jname]["max_velocity"] * scenario["vel_scale"]
+    amax = limits[jname]["max_acceleration"] * scenario["acc_scale"]
+    jmax = limits[jname]["max_jerk"] or 300.0
+    methods_by_name = {m["name"]: m for m in scenario["methods"] if m["success"]}
+
+    fig, axes = plt.subplots(3, 1, figsize=(11.5, 9.6), sharex=True)
+    fig.subplots_adjust(hspace=0.18, top=0.75, bottom=0.07, left=0.09, right=0.97)
+
+    max_abs_acc = amax
+    max_abs_jerk = jmax
+
+    for name, custom_label, color, ls, lw, alpha, zorder in series:
+        if name not in methods_by_name:
+            continue
+        m = methods_by_name[name]
+        t = np.asarray(m["t"], dtype=float)
+        qd = np.asarray(m["qd"], dtype=float)[:, j_idx]
+        qdd = np.asarray(m["qdd"], dtype=float)[:, j_idx]
+        qddd = np.asarray(m["qddd_fd"], dtype=float)[:, j_idx]
+        max_abs_acc = max(max_abs_acc, float(np.max(np.abs(qdd))))
+        if len(t) > 1:
+            max_abs_jerk = max(max_abs_jerk, float(np.max(np.abs(qddd[1:]))))
+        lbl = (
+            f"{custom_label}  "
+            f"(T={m['duration_s']:.2f}s, "
+            f"a_max={np.max(np.abs(qdd))/amax*100:.0f}%, "
+            f"j_max={np.max(np.abs(qddd[1:]))/jmax*100:.0f}%, "
+            f"rms_j={m['rms_jerk_fd']:.1f})"
+        )
+        kw = dict(label=lbl, color=color, linestyle=ls, linewidth=lw, alpha=alpha, zorder=zorder)
+        axes[0].plot(t, qd, **kw)
+        axes[1].plot(t, qdd, **kw)
+        if len(t) > 1:
+            axes[2].plot(t[1:], qddd[1:], **kw)
+
+    for ax, lim, label in (
+        (axes[0], vmax, f"Limit (+/-{vmax:.3g} rad/s)"),
+        (axes[1], amax, f"Limit (+/-{amax:.3g} rad/s^2)"),
+        (axes[2], jmax, f"Limit (+/-{jmax:.0f} rad/s^3)"),
+    ):
+        ax.axhline(lim, color="#b00020", linestyle=":", linewidth=1.2, zorder=1)
+        ax.axhline(-lim, color="#b00020", linestyle=":", linewidth=1.2, zorder=1, label=label)
+        ax.grid(True, alpha=0.25, linewidth=0.7)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    axes[0].set_ylabel("Velocity\n(rad/s)", fontsize=10)
+    axes[1].set_ylabel("Reported Accel\n(rad/s^2)", fontsize=10)
+    axes[2].set_ylabel("FD Jerk dqdd/dt\n(rad/s^3)", fontsize=10)
+    axes[2].set_xlabel("Time (s)", fontsize=10)
+
+    if max_abs_acc > 3.0 * amax:
+        axes[1].set_yscale("symlog", linthresh=amax, linscale=1.0)
+        axes[1].set_ylabel("Reported Accel\n(rad/s^2, symlog)", fontsize=10)
+    if max_abs_jerk > 2.5 * jmax:
+        axes[2].set_yscale("symlog", linthresh=jmax, linscale=1.0)
+        axes[2].set_ylabel("FD Jerk dqdd/dt\n(rad/s^3, symlog)", fontsize=10)
+
+    fig.suptitle(f"{title} — {jname}", fontsize=13, fontweight="bold", y=0.97)
+    fig.text(
+        0.5,
+        0.925,
+        f"Source: move_group_interface_tutorial.cpp (Plan 4)  |  "
+        f"{scenario['raw_waypoints_count']} raw waypoints  |  "
+        f"0.01 rad total per-joint deviation budget",
+        ha="center",
+        fontsize=8.4,
+        color="#444444",
+    )
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.912),
+        ncol=1,
+        fontsize=8.1,
+        frameon=True,
+        facecolor="#fafafa",
+        edgecolor="#dddddd",
+    )
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+    print(f"Wrote {out_path}")
+
+
 def plot_summary(data, out_path):
     scenarios = data["scenarios"]
     n_sc = len(scenarios)
-    n_m = len(METHOD_ORDER)
+    n_m = len(SUMMARY_ORDER)
 
     fig, axes = plt.subplots(2, 2, figsize=(14.5, 9.2))
     fig.subplots_adjust(hspace=0.36, wspace=0.22, top=0.79, bottom=0.10, left=0.07, right=0.97)
@@ -307,14 +451,22 @@ def plot_summary(data, out_path):
     width = 0.13
 
     panels = [
-        (axes[0, 0], "max_acc_ratio_fd", 100.0, "Peak Realized Accel (dqd/dt, % of limit)", True, 100.0),
+        (axes[0, 0], "max_acc_ratio_fd", 100.0, "Peak Realized Accel (dqd/dt, % of limit)", "auto", 100.0),
         (axes[0, 1], "max_jerk_ratio_fd", 100.0, "Peak Realized Jerk (dqdd/dt, % of 300 rad/s^3)", True, 100.0),
         (axes[1, 0], "duration_s", 1.0, "Trajectory Duration (s)", False, None),
         (axes[1, 1], "max_joint_path_dev_rad", 1.0, "Max Joint-Space Path Deviation (rad)", True, None),
     ]
 
-    for ax, key, scale, title, use_log, ref_line in panels:
-        for mi, mname in enumerate(METHOD_ORDER):
+    for ax, key, scale, title, use_log_mode, ref_line in panels:
+        all_vals = []
+        for mname in SUMMARY_ORDER:
+            for sc in scenarios:
+                found = next((m for m in sc["methods"] if m["name"] == mname and m["success"]), None)
+                if found:
+                    all_vals.append(found[key] * scale)
+        max_finite = max(all_vals) if all_vals else 100.0
+        use_log = (max_finite > 300.0) if use_log_mode == "auto" else bool(use_log_mode)
+        for mi, mname in enumerate(SUMMARY_ORDER):
             st = STYLE[mname]
             vals = []
             for sc in scenarios:
@@ -334,13 +486,14 @@ def plot_summary(data, out_path):
             if key == "max_acc_ratio_fd":
                 for b, v in zip(bars, vals):
                     if np.isfinite(v) and v > 105:
+                        y_txt = v * 1.08 if use_log else v + 2.0
                         ax.text(
                             b.get_x() + b.get_width() / 2.0,
-                            v * 1.08,
+                            y_txt,
                             f"{v:.0f}%",
                             ha="center",
                             va="bottom",
-                            fontsize=6.0,
+                            fontsize=6.2,
                             color="#b00020",
                             fontweight="bold",
                             rotation=90,
@@ -349,11 +502,13 @@ def plot_summary(data, out_path):
         for si, sc in enumerate(scenarios):
             failed_totg = all(
                 not next((m for m in sc["methods"] if m["name"] == mn), {"success": False})["success"]
-                for mn in METHOD_ORDER[:4]
+                for mn in SUMMARY_ORDER[:4]
             )
             if failed_totg:
                 y_pos = 1e-4 if key == "max_joint_path_dev_rad" else (
-                    5.0 if key == "max_jerk_ratio_fd" else (120.0 if key == "max_acc_ratio_fd" else 0.15)
+                    5.0 if key == "max_jerk_ratio_fd" else (
+                        (120.0 if use_log else 108.0) if key == "max_acc_ratio_fd" else 0.15
+                    )
                 )
                 ax.text(
                     si - 0.13,
@@ -367,7 +522,10 @@ def plot_summary(data, out_path):
                     alpha=0.9,
                 )
         if key == "max_acc_ratio_fd":
-            ax.set_ylim(50, 22000)
+            if use_log:
+                ax.set_ylim(50, max_finite * 3.2)
+            else:
+                ax.set_ylim(0, max(145.0, max_finite * 1.22))
         if key == "max_joint_path_dev_rad":
             ax.set_ylim(1e-5, 3e-2)
             for si, sc in enumerate(scenarios):
@@ -385,7 +543,7 @@ def plot_summary(data, out_path):
             ax.axhline(ref_line, color="#b00020", linestyle="--", linewidth=1.2, zorder=4)
             ax.text(
                 n_sc - 0.45,
-                ref_line * (1.10 if use_log else 1.03) + (0 if use_log else 25),
+                ref_line * (1.10 if use_log else 1.0) + (0 if use_log else 2.5),
                 "100% limit",
                 color="#b00020",
                 fontsize=7.5,
@@ -443,10 +601,36 @@ def main():
             os.path.join(out_dir, "plan6_ompl_profiles.png"),
         )
     if "plan4_cartesian_triangle" in sc_by_id:
+        p4 = sc_by_id["plan4_cartesian_triangle"]
         plot_scenario_profiles(
-            sc_by_id["plan4_cartesian_triangle"],
+            p4,
             data["metadata"],
             os.path.join(out_dir, "plan4_cartesian_profiles.png"),
+            order=PLAN4_ORDER,
+        )
+        plot_plan4_smoothing(
+            p4,
+            data["metadata"],
+            os.path.join(out_dir, "plan4_smoothing_toppra3.png"),
+            "Plan 4 Cartesian Triangle: vegam TOPPRA3 Before vs After Smoothing",
+            [
+                ("totg_matched", "TOTG (matched: tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
+                ("vegam_toppra3", "vegam TOPPRA3 — blended (col=1e-6) [before]", "#999999", "-", 1.3, 0.85, 2),
+                ("vegam_toppra3_col", "vegam TOPPRA3 — blended (col=0.005)", "#1B7837", "-.", 1.7, 0.95, 5),
+                ("vegam_toppra3_smooth", "vegam TOPPRA3 — blended + smoothPath (0.005+0.005)", "#009E73", "-", 2.3, 1.0, 6),
+            ],
+        )
+        plot_plan4_smoothing(
+            p4,
+            data["metadata"],
+            os.path.join(out_dir, "plan4_smoothing_toppra.png"),
+            "Plan 4 Cartesian Triangle: vegam TOPPRA (2nd-order) Before vs After Smoothing",
+            [
+                ("totg_matched", "TOTG (matched: tol=0.01, dt=0.004)", "#0072B2", "--", 1.5, 0.9, 3),
+                ("vegam_toppra", "vegam TOPPRA — blended (col=1e-6) [before]", "#E899B8", "-", 1.2, 0.85, 2),
+                ("vegam_toppra_col", "vegam TOPPRA — blended (col=0.005)", "#7B3294", "-.", 1.7, 0.9, 5),
+                ("vegam_toppra_smooth", "vegam TOPPRA — blended + smoothPath (0.005+0.005)", "#9E0142", "-", 2.2, 1.0, 6),
+            ],
         )
     if "ompl_pillar_avoidance" in sc_by_id:
         plot_scenario_profiles(

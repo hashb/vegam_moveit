@@ -11,6 +11,12 @@ namespace vegam_moveit {
 struct Options {
   double sample_period = 0.004;        ///< Output interval in seconds.
   double blend_tolerance = 0.01;       ///< Per-joint rounding tolerance in radians or metres.
+  /// Per-joint tolerance for collapsing nearly collinear intermediate waypoints before corner
+  /// blending (0 keeps all non-duplicate waypoints).
+  double collinear_tolerance = 1e-6;
+  /// Optional per-joint deviation tube (rad or m) for vegam::smoothPath() after blending
+  /// (0 disables path smoothing).
+  double smooth_tolerance = 0.0;
   bool require_jerk_limits = false;    ///< Reject groups without jerk limits.
   std::int64_t max_blend_retries = 3;  ///< Extra attempts with halved blend tolerance.
   /// Max joint-space step for pre-parameterization collision checking, as a fraction of the
