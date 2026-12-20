@@ -1,4 +1,16 @@
 // SPDX-License-Identifier: MIT
+//
+// vegam-backed time parameterization for MoveIt 2.
+//
+// parameterizeImpl() runs the following pipeline:
+//   1. Validate the request and options, and map the planning group onto vegam's joint vector
+//      (one entry per active joint; mimic joints are derived from their root joint).
+//   2. Resolve effective limits: model bounds + caller overrides, mimic limits folded onto their
+//      root joints, then velocity/acceleration scaling.
+//   3. Extract the (unwound) geometric waypoints and require rest-to-rest endpoints.
+//   4. Blend corners into a C2 path (optionally smoothed), densely validate it against the scene,
+//      time it with vegam, sample it on a uniform grid and validate the samples again.
+//   5. If a blend introduced an interior collision, halve the blend tolerances and retry.
 #include <vegam_moveit/time_parameterization.hpp>
 
 #include <vegam/all.hpp>
@@ -9,8 +21,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -26,9 +42,86 @@ using moveit::core::LinkModel;
 using moveit::core::RobotState;
 using planning_interface::MotionPlanRequest;
 using robot_trajectory::RobotTrajectory;
+using robot_trajectory::RobotTrajectoryPtr;
 
 constexpr std::size_t kMaxValidationIntervals = 100000;
 constexpr double kInf = std::numeric_limits<double>::infinity();
+/// Tolerance for joint positions (bounds, duplicate motion) in rad or m.
+constexpr double kPositionTolerance = 1e-9;
+/// Relative margin when checking sampled derivatives against their limits.
+constexpr double kLimitMargin = 1e-6;
+constexpr char kSceneFailureAtFixedPoint[] =
+    "Trajectory failed scene validation at a fixed endpoint or on an unblended path";
+
+Eigen::Index toIndex(std::size_t i) { return static_cast<Eigen::Index>(i); }
+
+[[noreturn]] void throwValidationBudgetExceeded(const std::string& what) {
+  throw std::invalid_argument(what + " exceeds the " + std::to_string(kMaxValidationIntervals) +
+                              "-interval validation budget");
+}
+
+/// Copy of the first waypoint with zero velocities and accelerations.
+RobotState restStateFrom(const RobotTrajectory& trajectory) {
+  RobotState state(trajectory.getFirstWayPoint());
+  state.zeroVelocities();
+  state.zeroAccelerations();
+  return state;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Options and request validation
+// ---------------------------------------------------------------------------------------------
+
+/// MoveIt treats a scaling factor of zero (the message default) as "no scaling".
+double effectiveScaling(double value) {
+  if (value == 0.0) return 1.0;
+  if (!(value > 0.0 && value <= 1.0))
+    throw std::invalid_argument("Scaling factors must be in [0, 1]");
+  return value;
+}
+
+void requireFiniteNonnegative(double value, const char* name) {
+  if (!std::isfinite(value) || value < 0.0)
+    throw std::invalid_argument(std::string(name) + " must be finite and nonnegative");
+}
+
+void validateOptions(const Options& options) {
+  if (options.max_blend_retries < 0)
+    throw std::invalid_argument("max_blend_retries must be nonnegative");
+  if (!std::isfinite(options.sample_period) || options.sample_period < 1e-9 ||
+      !std::isfinite(options.blend_tolerance) || options.blend_tolerance <= 0.0)
+    throw std::invalid_argument("Expected a sample period >= 1 ns and a positive blend tolerance");
+  requireFiniteNonnegative(options.collinear_tolerance, "collinear_tolerance");
+  requireFiniteNonnegative(options.smooth_tolerance, "smooth_tolerance");
+  requireFiniteNonnegative(options.rest_velocity_tolerance, "rest_velocity_tolerance");
+  const double fraction = options.longest_valid_segment_fraction;
+  if (!std::isfinite(fraction) || fraction <= 0.0 || fraction > 1.0)
+    throw std::invalid_argument("longest_valid_segment_fraction must be in (0, 1]");
+  requireFiniteNonnegative(options.max_solution_segment_length, "max_solution_segment_length");
+  if (options.minimum_waypoint_count < 0)
+    throw std::invalid_argument("minimum_waypoint_count must be nonnegative");
+}
+
+void validateInputs(const RobotTrajectory& input, const MotionPlanRequest* req,
+                    const planning_scene::PlanningScene* scene, const Options& options) {
+  const auto* group = input.getGroup();
+  if (!group || !input.getWayPointCount())
+    throw std::invalid_argument("Missing planning group or empty trajectory");
+  if (scene && input.getRobotModel() != scene->getRobotModel())
+    throw std::invalid_argument("Inconsistent robot model between trajectory and planning scene");
+  if (req && !req->group_name.empty() && req->group_name != group->getName())
+    throw std::invalid_argument("Inconsistent planning group between request and trajectory");
+  validateOptions(options);
+  if (req) {
+    requireFiniteNonnegative(req->max_cartesian_speed, "max_cartesian_speed");
+    if (!req->trajectory_constraints.constraints.empty())
+      throw std::invalid_argument("trajectory_constraints are unsupported");
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Group layout: vegam solves over the active joints; mimic joints follow their root.
+// ---------------------------------------------------------------------------------------------
 
 struct GroupLayout {
   struct ActiveJoint {
@@ -36,6 +129,7 @@ struct GroupLayout {
     std::string name;
     int var_index = -1;
   };
+  /// q_mimic = factor * q[root_index] + offset, with chained mimics already flattened.
   struct MimicJoint {
     const JointModel* joint = nullptr;
     std::string name;
@@ -51,86 +145,55 @@ struct GroupLayout {
 
   void writeStatePositions(RobotState& state, const vegam::Vector& q) const {
     for (std::size_t i = 0; i < active.size(); ++i) {
-      state.setVariablePosition(active[i].var_index, q[static_cast<Eigen::Index>(i)]);
+      state.setVariablePosition(active[i].var_index, q[toIndex(i)]);
     }
     for (const auto& m : mimics) {
-      const double q_root = q[static_cast<Eigen::Index>(m.root_index)];
-      state.setVariablePosition(m.var_index, m.factor * q_root + m.offset);
+      state.setVariablePosition(m.var_index, m.factor * q[toIndex(m.root_index)] + m.offset);
     }
   }
 
   void writeStateDerivatives(RobotState& state, const vegam::Vector& qd,
                              const vegam::Vector& qdd) const {
     for (std::size_t i = 0; i < active.size(); ++i) {
-      const auto idx = static_cast<Eigen::Index>(i);
-      state.setVariableVelocity(active[i].var_index, qd[idx]);
-      state.setVariableAcceleration(active[i].var_index, qdd[idx]);
+      state.setVariableVelocity(active[i].var_index, qd[toIndex(i)]);
+      state.setVariableAcceleration(active[i].var_index, qdd[toIndex(i)]);
     }
     for (const auto& m : mimics) {
-      const auto root = static_cast<Eigen::Index>(m.root_index);
+      const auto root = toIndex(m.root_index);
       state.setVariableVelocity(m.var_index, m.factor * qd[root]);
       state.setVariableAcceleration(m.var_index, m.factor * qdd[root]);
     }
   }
 };
 
-struct LimitOverrides {
-  const std::unordered_map<std::string, double>* velocity_map = nullptr;
-  const std::unordered_map<std::string, double>* acceleration_map = nullptr;
-  const std::vector<moveit_msgs::msg::JointLimits>* joint_limits = nullptr;
+struct MimicRoot {
+  const JointModel* joint = nullptr;
+  double factor = 1.0;
+  double offset = 0.0;
 };
 
-struct EffectiveLimits {
-  vegam::Vector vmin, vmax;
-  vegam::Vector amin, amax;
-  vegam::Vector jmin, jmax;
-  vegam::Vector pos_lo, pos_hi;
-  bool any_jerk = false;
-  bool all_jerk = true;
-  bool any_pos_bound = false;
-};
-
-double scaling(double value) {
-  // MoveIt interprets the default, zero, as no scaling.
-  if (value == 0.0) return 1.0;
-  if (!(value > 0.0 && value <= 1.0))
-    throw std::invalid_argument("Scaling factors must be in [0, 1]");
-  return value;
-}
-
-bool validBounds(double lower, double upper) {
-  return std::isfinite(lower) && std::isfinite(upper) && lower < 0.0 && upper > 0.0;
-}
-
-void validateOptions(const Options& options) {
-  if (options.max_blend_retries < 0)
-    throw std::invalid_argument("max_blend_retries must be nonnegative");
-  if (!std::isfinite(options.sample_period) || options.sample_period < 1e-9 ||
-      !std::isfinite(options.blend_tolerance) || options.blend_tolerance <= 0.0)
-    throw std::invalid_argument("Expected a sample period >= 1 ns and a positive blend tolerance");
-  if (!std::isfinite(options.collinear_tolerance) || options.collinear_tolerance < 0.0)
-    throw std::invalid_argument("collinear_tolerance must be finite and nonnegative");
-  if (!std::isfinite(options.smooth_tolerance) || options.smooth_tolerance < 0.0)
-    throw std::invalid_argument("smooth_tolerance must be finite and nonnegative");
-  if (!std::isfinite(options.rest_velocity_tolerance) || options.rest_velocity_tolerance < 0.0)
-    throw std::invalid_argument("rest_velocity_tolerance must be finite and nonnegative");
-  if (!std::isfinite(options.longest_valid_segment_fraction) ||
-      options.longest_valid_segment_fraction <= 0.0 ||
-      options.longest_valid_segment_fraction > 1.0)
-    throw std::invalid_argument("longest_valid_segment_fraction must be in (0, 1]");
-  if (!std::isfinite(options.max_solution_segment_length) ||
-      options.max_solution_segment_length < 0.0)
-    throw std::invalid_argument("max_solution_segment_length must be finite and nonnegative");
-  if (options.minimum_waypoint_count < 0)
-    throw std::invalid_argument("minimum_waypoint_count must be nonnegative");
+/// Follow a (possibly chained) mimic joint to its root, composing the affine relation.
+MimicRoot resolveMimicRoot(const JointModel& mimic, std::size_t max_hops) {
+  MimicRoot root{mimic.getMimic(), mimic.getMimicFactor(), mimic.getMimicOffset()};
+  std::size_t hops = 0;
+  while (root.joint && root.joint->getMimic()) {
+    if (++hops > max_hops)
+      throw std::invalid_argument("Cyclic mimic joint chain: " + mimic.getName());
+    root.offset += root.factor * root.joint->getMimicOffset();
+    root.factor *= root.joint->getMimicFactor();
+    root.joint = root.joint->getMimic();
+  }
+  if (!std::isfinite(root.factor) || !std::isfinite(root.offset))
+    throw std::invalid_argument("Non-finite mimic joint parameters: " + mimic.getName());
+  return root;
 }
 
 GroupLayout buildLayout(const JointModelGroup& group) {
-  GroupLayout layout;
   const auto& active_joints = group.getActiveJointModels();
   if (active_joints.empty())
     throw std::invalid_argument("Planning group has no active joints: " + group.getName());
 
+  GroupLayout layout;
   std::unordered_map<const JointModel*, std::size_t> active_indices;
   active_indices.reserve(active_joints.size());
   layout.active.reserve(active_joints.size());
@@ -138,8 +201,8 @@ GroupLayout buildLayout(const JointModelGroup& group) {
     if (joint->getVariableCount() != 1)
       throw std::invalid_argument("Unsupported multi-DOF joint: " + joint->getName());
     active_indices.emplace(joint, layout.active.size());
-    layout.active.push_back(
-        {joint, joint->getVariableNames().front(), static_cast<int>(joint->getFirstVariableIndex())});
+    layout.active.push_back({joint, joint->getVariableNames().front(),
+                             static_cast<int>(joint->getFirstVariableIndex())});
   }
 
   const auto& mimic_joints = group.getMimicJointModels();
@@ -148,26 +211,14 @@ GroupLayout buildLayout(const JointModelGroup& group) {
   for (const auto* mimic : mimic_joints) {
     if (mimic->getVariableCount() != 1)
       throw std::invalid_argument("Unsupported multi-DOF mimic joint: " + mimic->getName());
-    const JointModel* root = mimic->getMimic();
-    double factor = mimic->getMimicFactor();
-    double offset = mimic->getMimicOffset();
-    std::size_t hops = 0;
-    while (root && root->getMimic()) {
-      if (++hops > max_hops)
-        throw std::invalid_argument("Cyclic mimic joint chain: " + mimic->getName());
-      offset += factor * root->getMimicOffset();
-      factor *= root->getMimicFactor();
-      root = root->getMimic();
-    }
-    if (!std::isfinite(factor) || !std::isfinite(offset))
-      throw std::invalid_argument("Non-finite mimic joint parameters: " + mimic->getName());
-    const auto it = active_indices.find(root);
+    const MimicRoot root = resolveMimicRoot(*mimic, max_hops);
+    const auto it = active_indices.find(root.joint);
     if (it == active_indices.end())
       throw std::invalid_argument("Mimic joint references a joint outside the active group: " +
                                   mimic->getName());
     layout.mimics.push_back({mimic, mimic->getVariableNames().front(),
-                             static_cast<int>(mimic->getFirstVariableIndex()), it->second, factor,
-                             offset});
+                             static_cast<int>(mimic->getFirstVariableIndex()), it->second,
+                             root.factor, root.offset});
   }
 
   if (layout.active.size() + layout.mimics.size() != group.getVariableCount())
@@ -176,6 +227,48 @@ GroupLayout buildLayout(const JointModelGroup& group) {
   return layout;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Effective limits
+// ---------------------------------------------------------------------------------------------
+
+/// Caller-supplied limit overrides, matching the three computeTimeStamps() overloads.
+struct LimitOverrides {
+  const std::unordered_map<std::string, double>* velocity_map = nullptr;
+  const std::unordered_map<std::string, double>* acceleration_map = nullptr;
+  const std::vector<moveit_msgs::msg::JointLimits>* joint_limits = nullptr;
+};
+
+/// Per active joint limits; unbounded jerk/position entries are +-infinity.
+struct EffectiveLimits {
+  vegam::Vector vmin, vmax;
+  vegam::Vector amin, amax;
+  vegam::Vector jmin, jmax;
+  vegam::Vector pos_lo, pos_hi;
+  bool any_jerk = false;
+  bool all_jerk = true;
+  bool any_pos_bound = false;
+
+  bool hasJerkLimit(Eigen::Index i) const {
+    return std::isfinite(jmin[i]) && std::isfinite(jmax[i]);
+  }
+};
+
+/// Derivative limits must straddle zero.
+bool validBounds(double lower, double upper) {
+  return std::isfinite(lower) && std::isfinite(upper) && lower < 0.0 && upper > 0.0;
+}
+
+bool validPositionRange(double lower, double upper) {
+  return std::isfinite(lower) && std::isfinite(upper) && lower <= upper;
+}
+
+void setSymmetric(bool& bounded, double& lower, double& upper, double limit) {
+  bounded = true;
+  lower = -limit;
+  upper = limit;
+}
+
+/// Model bounds of a single-variable joint with caller overrides applied.
 moveit::core::VariableBounds resolveBounds(const JointModel& joint, const std::string& name,
                                            const LimitOverrides& overrides) {
   auto b = joint.getVariableBounds().front();
@@ -183,59 +276,50 @@ moveit::core::VariableBounds resolveBounds(const JointModel& joint, const std::s
     if (!std::isfinite(value) || !(value > 0.0))
       throw std::invalid_argument(std::string("Invalid ") + kind + " override for " + name);
   };
+  auto lookup = [&](const std::unordered_map<std::string, double>* map) -> const double* {
+    if (!map) return nullptr;
+    const auto it = map->find(name);
+    return it == map->end() ? nullptr : &it->second;
+  };
 
-  if (overrides.velocity_map) {
-    const auto it = overrides.velocity_map->find(name);
-    if (it != overrides.velocity_map->end()) {
-      requirePositive(it->second, "velocity");
-      b.velocity_bounded_ = true;
-      b.min_velocity_ = -it->second;
-      b.max_velocity_ = it->second;
-    }
+  if (const double* v = lookup(overrides.velocity_map)) {
+    requirePositive(*v, "velocity");
+    setSymmetric(b.velocity_bounded_, b.min_velocity_, b.max_velocity_, *v);
   }
-  if (overrides.acceleration_map) {
-    const auto it = overrides.acceleration_map->find(name);
-    if (it != overrides.acceleration_map->end()) {
-      requirePositive(it->second, "acceleration");
-      b.acceleration_bounded_ = true;
-      b.min_acceleration_ = -it->second;
-      b.max_acceleration_ = it->second;
-    }
+  if (const double* a = lookup(overrides.acceleration_map)) {
+    requirePositive(*a, "acceleration");
+    setSymmetric(b.acceleration_bounded_, b.min_acceleration_, b.max_acceleration_, *a);
   }
-  if (overrides.joint_limits) {
-    for (const auto& jl : *overrides.joint_limits) {
-      if (jl.joint_name != name) continue;
-      if (jl.has_position_limits) {
-        if (!std::isfinite(jl.min_position) || !std::isfinite(jl.max_position) ||
-            jl.min_position > jl.max_position)
-          throw std::invalid_argument("Invalid position limit override for " + name);
-        b.position_bounded_ = true;
-        b.min_position_ = jl.min_position;
-        b.max_position_ = jl.max_position;
-      }
-      if (jl.has_velocity_limits) {
-        requirePositive(jl.max_velocity, "velocity");
-        b.velocity_bounded_ = true;
-        b.min_velocity_ = -jl.max_velocity;
-        b.max_velocity_ = jl.max_velocity;
-      }
-      if (jl.has_acceleration_limits) {
-        requirePositive(jl.max_acceleration, "acceleration");
-        b.acceleration_bounded_ = true;
-        b.min_acceleration_ = -jl.max_acceleration;
-        b.max_acceleration_ = jl.max_acceleration;
-      }
-      if (jl.has_jerk_limits) {
-        requirePositive(jl.max_jerk, "jerk");
-        b.jerk_bounded_ = true;
-        b.min_jerk_ = -jl.max_jerk;
-        b.max_jerk_ = jl.max_jerk;
-      }
+  if (!overrides.joint_limits) return b;
+
+  for (const auto& jl : *overrides.joint_limits) {
+    if (jl.joint_name != name) continue;
+    if (jl.has_position_limits) {
+      if (!validPositionRange(jl.min_position, jl.max_position))
+        throw std::invalid_argument("Invalid position limit override for " + name);
+      b.position_bounded_ = true;
+      b.min_position_ = jl.min_position;
+      b.max_position_ = jl.max_position;
+    }
+    if (jl.has_velocity_limits) {
+      requirePositive(jl.max_velocity, "velocity");
+      setSymmetric(b.velocity_bounded_, b.min_velocity_, b.max_velocity_, jl.max_velocity);
+    }
+    if (jl.has_acceleration_limits) {
+      requirePositive(jl.max_acceleration, "acceleration");
+      setSymmetric(b.acceleration_bounded_, b.min_acceleration_, b.max_acceleration_,
+                   jl.max_acceleration);
+    }
+    if (jl.has_jerk_limits) {
+      requirePositive(jl.max_jerk, "jerk");
+      setSymmetric(b.jerk_bounded_, b.min_jerk_, b.max_jerk_, jl.max_jerk);
     }
   }
   return b;
 }
 
+/// Intersect the root interval [lo, hi] with the root values that keep
+/// factor * q_root + offset inside [m_lo, m_hi].
 void foldInterval(double& lo, double& hi, double m_lo, double m_hi, double factor, double offset) {
   if (factor == 0.0) return;
   double a = (m_lo - offset) / factor;
@@ -245,10 +329,7 @@ void foldInterval(double& lo, double& hi, double m_lo, double m_hi, double facto
   hi = std::min(hi, b);
 }
 
-EffectiveLimits computeLimits(const JointModelGroup& group, const GroupLayout& layout,
-                              double v_scale, double a_scale, bool require_jerk,
-                              const LimitOverrides& overrides) {
-  const auto n = static_cast<Eigen::Index>(layout.dof());
+EffectiveLimits unboundedLimits(Eigen::Index n) {
   EffectiveLimits lim;
   lim.vmin.resize(n);
   lim.vmax.resize(n);
@@ -258,9 +339,14 @@ EffectiveLimits computeLimits(const JointModelGroup& group, const GroupLayout& l
   lim.jmax = vegam::Vector::Constant(n, kInf);
   lim.pos_lo = vegam::Vector::Constant(n, -kInf);
   lim.pos_hi = vegam::Vector::Constant(n, kInf);
+  return lim;
+}
 
+/// Active joints must have velocity and acceleration limits; jerk and position are optional.
+void applyActiveJointBounds(const GroupLayout& layout, const LimitOverrides& overrides,
+                            EffectiveLimits& lim) {
   for (std::size_t i = 0; i < layout.active.size(); ++i) {
-    const auto idx = static_cast<Eigen::Index>(i);
+    const auto idx = toIndex(i);
     const auto& active = layout.active[i];
     const auto b = resolveBounds(*active.joint, active.name, overrides);
     if (!b.velocity_bounded_ || !validBounds(b.min_velocity_, b.max_velocity_) ||
@@ -278,19 +364,22 @@ EffectiveLimits computeLimits(const JointModelGroup& group, const GroupLayout& l
       lim.jmax[idx] = b.max_jerk_;
     }
     if (b.position_bounded_) {
-      if (!std::isfinite(b.min_position_) || !std::isfinite(b.max_position_) ||
-          b.min_position_ > b.max_position_)
+      if (!validPositionRange(b.min_position_, b.max_position_))
         throw std::invalid_argument("Invalid position limits: " + active.name);
       lim.pos_lo[idx] = b.min_position_;
       lim.pos_hi[idx] = b.max_position_;
       lim.any_pos_bound = true;
     }
   }
+}
 
+/// Tighten each root joint's limits so that its mimic joints also stay within theirs.
+void foldMimicJointBounds(const GroupLayout& layout, const LimitOverrides& overrides,
+                          EffectiveLimits& lim) {
   for (const auto& m : layout.mimics) {
-    const auto root = static_cast<Eigen::Index>(m.root_index);
+    const auto root = toIndex(m.root_index);
     const auto b = resolveBounds(*m.joint, m.name, overrides);
-    if (m.factor == 0.0) continue;
+    if (m.factor == 0.0) continue;  // A constant mimic joint cannot constrain its root.
     if (b.velocity_bounded_) {
       if (!validBounds(b.min_velocity_, b.max_velocity_))
         throw std::invalid_argument("Invalid velocity limits for mimic joint: " + m.name);
@@ -308,95 +397,118 @@ EffectiveLimits computeLimits(const JointModelGroup& group, const GroupLayout& l
       foldInterval(lim.jmin[root], lim.jmax[root], b.min_jerk_, b.max_jerk_, m.factor, 0.0);
     }
     if (b.position_bounded_) {
-      if (!std::isfinite(b.min_position_) || !std::isfinite(b.max_position_) ||
-          b.min_position_ > b.max_position_)
+      if (!validPositionRange(b.min_position_, b.max_position_))
         throw std::invalid_argument("Invalid position limits for mimic joint: " + m.name);
       foldInterval(lim.pos_lo[root], lim.pos_hi[root], b.min_position_, b.max_position_, m.factor,
                    m.offset);
       lim.any_pos_bound = true;
     }
   }
+}
 
+/// Apply velocity/acceleration scaling and check that folding left non-empty intervals.
+void scaleAndCheckLimits(const GroupLayout& layout, double v_scale, double a_scale,
+                         EffectiveLimits& lim) {
   for (std::size_t i = 0; i < layout.active.size(); ++i) {
-    const auto idx = static_cast<Eigen::Index>(i);
+    const auto idx = toIndex(i);
+    const std::string& name = layout.active[i].name;
     lim.vmin[idx] *= v_scale;
     lim.vmax[idx] *= v_scale;
     lim.amin[idx] *= a_scale;
     lim.amax[idx] *= a_scale;
     if (!validBounds(lim.vmin[idx], lim.vmax[idx]) || !validBounds(lim.amin[idx], lim.amax[idx]))
       throw std::invalid_argument("Incompatible active/mimic velocity or acceleration limits: " +
-                                  layout.active[i].name);
+                                  name);
     if (lim.pos_lo[idx] > lim.pos_hi[idx])
-      throw std::invalid_argument("Incompatible active/mimic position limits: " +
-                                  layout.active[i].name);
-    const bool has_jerk = std::isfinite(lim.jmin[idx]) && std::isfinite(lim.jmax[idx]);
-    if (has_jerk) {
+      throw std::invalid_argument("Incompatible active/mimic position limits: " + name);
+    if (lim.hasJerkLimit(idx)) {
       if (!validBounds(lim.jmin[idx], lim.jmax[idx]))
-        throw std::invalid_argument("Incompatible active/mimic jerk limits: " +
-                                    layout.active[i].name);
+        throw std::invalid_argument("Incompatible active/mimic jerk limits: " + name);
       lim.any_jerk = true;
     } else {
       lim.all_jerk = false;
     }
   }
+}
 
+EffectiveLimits computeLimits(const JointModelGroup& group, const GroupLayout& layout,
+                              double v_scale, double a_scale, bool require_jerk,
+                              const LimitOverrides& overrides) {
+  EffectiveLimits lim = unboundedLimits(toIndex(layout.dof()));
+  applyActiveJointBounds(layout, overrides, lim);
+  foldMimicJointBounds(layout, overrides, lim);
+  scaleAndCheckLimits(layout, v_scale, a_scale, lim);
   if (require_jerk && !lim.all_jerk)
     throw std::invalid_argument("Set jerk limits for every active joint in joint_limits.yaml (" +
                                 group.getName() + ")");
   return lim;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Cartesian speed limit (MotionPlanRequest::max_cartesian_speed)
+// ---------------------------------------------------------------------------------------------
+
+/// Maps (q, qd) to the linear velocity of the speed-limited link in the model frame.
 using ToolVelocityFn = std::function<vegam::Vector(const vegam::Vector&, const vegam::Vector&)>;
 
-ToolVelocityFn buildToolVelocityFn(const RobotTrajectory& input, const GroupLayout& layout,
-                                   const MotionPlanRequest& req) {
+/// The requested cartesian_speed_limited_link, or the group's last link by default.
+const LinkModel* speedLimitedLink(const RobotTrajectory& input, const MotionPlanRequest& req) {
   const auto* group = input.getGroup();
-  const LinkModel* link = nullptr;
-  if (!req.cartesian_speed_limited_link.empty()) {
-    link = input.getRobotModel()->getLinkModel(req.cartesian_speed_limited_link);
-    if (!link)
-      throw std::invalid_argument("Unknown cartesian_speed_limited_link: " +
-                                  req.cartesian_speed_limited_link);
-    const auto& updated = group->getUpdatedLinkModelsSet();
-    if (updated.find(link) == updated.end())
-      throw std::invalid_argument("cartesian_speed_limited_link is not updated by group '" +
-                                  group->getName() + "': " + link->getName());
-  } else {
+  if (req.cartesian_speed_limited_link.empty()) {
     const auto& links = group->getLinkModels();
     if (links.empty())
       throw std::invalid_argument("Planning group has no links for Cartesian speed limit: " +
                                   group->getName());
-    link = links.back();
+    return links.back();
   }
+  const LinkModel* link = input.getRobotModel()->getLinkModel(req.cartesian_speed_limited_link);
+  if (!link)
+    throw std::invalid_argument("Unknown cartesian_speed_limited_link: " +
+                                req.cartesian_speed_limited_link);
+  const auto& updated = group->getUpdatedLinkModelsSet();
+  if (updated.find(link) == updated.end())
+    throw std::invalid_argument("cartesian_speed_limited_link is not updated by group '" +
+                                group->getName() + "': " + link->getName());
+  return link;
+}
 
-  std::unordered_map<const JointModel*, std::pair<std::size_t, double>> joint_map;
+/// A revolute or prismatic group joint between the root and the speed-limited link.
+struct ChainJoint {
+  const JointModel* joint = nullptr;
+  const LinkModel* child_link = nullptr;  // Its frame carries the joint axis.
+  std::size_t root_index = 0;             // vegam joint index driving this joint.
+  double factor = 1.0;                    // qd_joint = factor * qd[root_index].
+};
+
+std::vector<ChainJoint> kinematicChain(const LinkModel* link, const GroupLayout& layout) {
+  std::unordered_map<const JointModel*, std::pair<std::size_t, double>> drivers;
   for (std::size_t i = 0; i < layout.active.size(); ++i) {
-    joint_map.emplace(layout.active[i].joint, std::make_pair(i, 1.0));
+    drivers.emplace(layout.active[i].joint, std::make_pair(i, 1.0));
   }
   for (const auto& m : layout.mimics) {
-    joint_map.emplace(m.joint, std::make_pair(m.root_index, m.factor));
+    drivers.emplace(m.joint, std::make_pair(m.root_index, m.factor));
   }
 
-  struct AncestorEntry {
-    const JointModel* joint = nullptr;
-    const LinkModel* child_link = nullptr;
-    std::size_t root_index = 0;
-    double factor = 1.0;
-  };
-  std::vector<AncestorEntry> chain;
-  const LinkModel* cur = link;
-  while (cur) {
+  std::vector<ChainJoint> chain;
+  for (const LinkModel* cur = link; cur;) {
     const JointModel* parent_joint = cur->getParentJointModel();
     if (!parent_joint) break;
-    const auto it = joint_map.find(parent_joint);
-    if (it != joint_map.end() &&
-        (parent_joint->getType() == JointModel::REVOLUTE ||
-         parent_joint->getType() == JointModel::PRISMATIC)) {
+    const auto it = drivers.find(parent_joint);
+    const auto type = parent_joint->getType();
+    if (it != drivers.end() && (type == JointModel::REVOLUTE || type == JointModel::PRISMATIC)) {
       chain.push_back({parent_joint, cur, it->second.first, it->second.second});
     }
     cur = parent_joint->getParentLinkModel();
   }
+  return chain;
+}
 
+ToolVelocityFn buildToolVelocityFn(const RobotTrajectory& input, const GroupLayout& layout,
+                                   const MotionPlanRequest& req) {
+  const LinkModel* link = speedLimitedLink(input, req);
+  std::vector<ChainJoint> chain = kinematicChain(link, layout);
+
+  // vegam may evaluate constraints concurrently; serialize access to the scratch state.
   struct StateCache {
     std::mutex mtx;
     RobotState state;
@@ -407,112 +519,106 @@ ToolVelocityFn buildToolVelocityFn(const RobotTrajectory& input, const GroupLayo
   return [cache, layout, link, chain = std::move(chain)](const vegam::Vector& q,
                                                          const vegam::Vector& qd) -> vegam::Vector {
     std::lock_guard<std::mutex> lock(cache->mtx);
-    layout.writeStatePositions(cache->state, q);
-    cache->state.updateLinkTransforms();
-    const Eigen::Vector3d p_link = cache->state.getGlobalLinkTransform(link).translation();
+    RobotState& state = cache->state;
+    layout.writeStatePositions(state, q);
+    state.updateLinkTransforms();
+    const Eigen::Vector3d p_link = state.getGlobalLinkTransform(link).translation();
     Eigen::Vector3d v = Eigen::Vector3d::Zero();
     for (const auto& entry : chain) {
-      const double qd_joint = entry.factor * qd[static_cast<Eigen::Index>(entry.root_index)];
-      const Eigen::Isometry3d& tf = cache->state.getGlobalLinkTransform(entry.child_link);
+      const double qd_joint = entry.factor * qd[toIndex(entry.root_index)];
+      const Eigen::Isometry3d& tf = state.getGlobalLinkTransform(entry.child_link);
       if (entry.joint->getType() == JointModel::REVOLUTE) {
-        const Eigen::Vector3d axis =
-            tf.linear() * static_cast<const moveit::core::RevoluteJointModel*>(entry.joint)->getAxis();
+        const auto* revolute = static_cast<const moveit::core::RevoluteJointModel*>(entry.joint);
+        const Eigen::Vector3d axis = tf.linear() * revolute->getAxis();
         v += qd_joint * axis.cross(p_link - tf.translation());
       } else {
-        const Eigen::Vector3d axis =
-            tf.linear() *
-            static_cast<const moveit::core::PrismaticJointModel*>(entry.joint)->getAxis();
-        v += qd_joint * axis;
+        const auto* prismatic = static_cast<const moveit::core::PrismaticJointModel*>(entry.joint);
+        v += qd_joint * (tf.linear() * prismatic->getAxis());
       }
     }
     return v;
   };
 }
 
-// Vegam enforces limits on its own grid. Also check the samples used by MoveIt.
-void checkSample(const GroupLayout& layout, const EffectiveLimits& lim,
-                 const vegam::Vector& position, const vegam::Vector& velocity,
-                 const vegam::Vector& acceleration, const vegam::Vector& jerk,
-                 const ToolVelocityFn& tool_vel, double max_cartesian_speed) {
-  auto inside = [](double x, double lo, double hi) {
-    constexpr double margin = 1e-6;
-    return x >= lo * (1.0 + margin) && x <= hi * (1.0 + margin);
-  };
-  for (std::size_t j = 0; j < layout.active.size(); ++j) {
-    const auto idx = static_cast<Eigen::Index>(j);
-    const bool jerk_ok = !(std::isfinite(lim.jmin[idx]) && std::isfinite(lim.jmax[idx])) ||
-                         inside(jerk[idx], lim.jmin[idx], lim.jmax[idx]);
-    if (!inside(velocity[idx], lim.vmin[idx], lim.vmax[idx]) ||
-        !inside(acceleration[idx], lim.amin[idx], lim.amax[idx]) || !jerk_ok)
-      throw std::runtime_error("Sampled motion exceeds limits for " + layout.active[j].name);
-  }
-  if (tool_vel && max_cartesian_speed > 0.0) {
-    const double speed = tool_vel(position, velocity).norm();
-    if (!std::isfinite(speed) || speed > max_cartesian_speed * (1.0 + 1e-6))
-      throw std::runtime_error("Sampled motion exceeds max_cartesian_speed");
-  }
-}
+// ---------------------------------------------------------------------------------------------
+// Input waypoints
+// ---------------------------------------------------------------------------------------------
 
-void checkEndpoints(const RobotTrajectory& input, const GroupLayout& layout,
-                    const MotionPlanRequest* req, double rest_tol) {
+/// vegam produces rest-to-rest motions, so reject moving starts and goals.
+void checkEndpointsAtRest(const RobotTrajectory& input, const GroupLayout& layout,
+                          const MotionPlanRequest* req, double rest_tol) {
+  const sensor_msgs::msg::JointState* start = req ? &req->start_state.joint_state : nullptr;
+  if (start && start->velocity.empty()) start = nullptr;
+  if (start && start->name.size() != start->velocity.size())
+    throw std::invalid_argument("Malformed start state velocities");
+
   auto atRest = [rest_tol](double speed) { return std::abs(speed) <= rest_tol; };
-  auto checkVar = [&](const std::string& name) {
+  auto checkVariable = [&](const std::string& name) {
     for (const auto* state : {&input.getFirstWayPoint(), &input.getLastWayPoint()}) {
       if (state->hasVelocities() && !atRest(state->getVariableVelocity(name)))
         throw std::invalid_argument("Only rest-to-rest motions are supported: " + name);
     }
-    if (req && !req->start_state.joint_state.velocity.empty()) {
-      const auto& start = req->start_state.joint_state;
-      const auto it = std::find(start.name.begin(), start.name.end(), name);
-      if (it != start.name.end() && !atRest(start.velocity[it - start.name.begin()]))
+    if (start) {
+      const auto it = std::find(start->name.begin(), start->name.end(), name);
+      if (it != start->name.end() && !atRest(start->velocity[it - start->name.begin()]))
         throw std::invalid_argument("Nonzero requested start velocity: " + name);
     }
   };
-  if (req && !req->start_state.joint_state.velocity.empty() &&
-      req->start_state.joint_state.name.size() != req->start_state.joint_state.velocity.size())
-    throw std::invalid_argument("Malformed start state velocities");
-  for (const auto& a : layout.active) checkVar(a.name);
-  for (const auto& m : layout.mimics) checkVar(m.name);
+  for (const auto& a : layout.active) checkVariable(a.name);
+  for (const auto& m : layout.mimics) checkVariable(m.name);
 }
 
-vegam::Vectors waypoints(const RobotTrajectory& input, const GroupLayout& layout,
-                         const EffectiveLimits& lim) {
-  // unwind() mutates the underlying states, which a normal trajectory copy shares.
-  RobotTrajectory path(input, true);
-  path.unwind(input.getFirstWayPoint());
-  const auto* group = path.getGroup();
-  // The output copies the first full state. Reject any motion this would discard.
+/// The output copies the first full state, so any motion outside the group would be discarded.
+void rejectMotionOutsideGroup(const RobotTrajectory& input) {
+  const auto* group = input.getGroup();
   for (const auto* joint : input.getRobotModel()->getActiveJointModels()) {
     if (group->hasJointModel(joint->getName())) continue;
     const auto* start = input.getFirstWayPoint().getJointPositions(joint);
     for (std::size_t i = 1; i < input.getWayPointCount(); ++i) {
-      if (!(joint->distance(start, input.getWayPoint(i).getJointPositions(joint)) <= 1e-9))
+      const double moved = joint->distance(start, input.getWayPoint(i).getJointPositions(joint));
+      if (!(moved <= kPositionTolerance))
         throw std::invalid_argument("Motion outside the planning group: " + joint->getName());
     }
   }
-  const auto n = static_cast<Eigen::Index>(layout.dof());
+}
+
+/// Unwound, bound-checked active joint positions with consecutive duplicates removed.
+vegam::Vectors extractWaypoints(const RobotTrajectory& input, const GroupLayout& layout,
+                                const EffectiveLimits& lim) {
+  // unwind() mutates the underlying states, which a shallow trajectory copy would share.
+  RobotTrajectory path(input, /*deepcopy=*/true);
+  path.unwind(input.getFirstWayPoint());
+  rejectMotionOutsideGroup(input);
+
+  const auto* group = path.getGroup();
   vegam::Vectors points;
   points.reserve(path.getWayPointCount());
   for (std::size_t i = 0; i < path.getWayPointCount(); ++i) {
     const auto& state = path.getWayPoint(i);
-    if (!state.satisfiesBounds(group, 1e-9))
-      throw std::invalid_argument("Invalid joint positions at waypoint " + std::to_string(i));
-    vegam::Vector q(n);
+    const std::string where = "waypoint " + std::to_string(i);
+    if (!state.satisfiesBounds(group, kPositionTolerance))
+      throw std::invalid_argument("Invalid joint positions at " + where);
+    vegam::Vector q(toIndex(layout.dof()));
     for (std::size_t j = 0; j < layout.active.size(); ++j) {
-      const auto idx = static_cast<Eigen::Index>(j);
-      double v = state.getVariablePosition(layout.active[j].var_index);
-      if (!std::isfinite(v))
-        throw std::invalid_argument("Invalid joint positions at waypoint " + std::to_string(i));
-      if (v < lim.pos_lo[idx] - 1e-9 || v > lim.pos_hi[idx] + 1e-9)
-        throw std::invalid_argument("Joint position violates effective limits at waypoint " +
-                                    std::to_string(i) + ": " + layout.active[j].name);
-      q[idx] = std::clamp(v, lim.pos_lo[idx], lim.pos_hi[idx]);
+      const auto idx = toIndex(j);
+      const double value = state.getVariablePosition(layout.active[j].var_index);
+      if (!std::isfinite(value)) throw std::invalid_argument("Invalid joint positions at " + where);
+      if (value < lim.pos_lo[idx] - kPositionTolerance ||
+          value > lim.pos_hi[idx] + kPositionTolerance)
+        throw std::invalid_argument("Joint position violates effective limits at " + where + ": " +
+                                    layout.active[j].name);
+      q[idx] = std::clamp(value, lim.pos_lo[idx], lim.pos_hi[idx]);
     }
     points.push_back(std::move(q));
   }
   return vegam::removeDuplicateWaypoints(points);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Geometric path inspection
+// ---------------------------------------------------------------------------------------------
+
+/// Straight pieces are linear in s; a blend piece has nonzero higher-order coefficients.
 bool isBlendPiece(const vegam::PiecewisePolyPath& path, std::size_t piece) {
   const int degree = path.degree();
   if (degree < 2) return false;
@@ -533,57 +639,59 @@ double pointToSegmentLinf(const vegam::Vector& p, const vegam::Vector& a, const 
   return (p - (a + t * d)).cwiseAbs().maxCoeff();
 }
 
+/// True if the path is not exactly the input polyline, i.e. blending or collinear simplification
+/// may have moved it into collision. Only such paths can be fixed by retrying with less blending.
 bool pathDeviatesFromPolyline(const vegam::PiecewisePolyPath& path, const vegam::Vectors& points) {
   if (hasBlendedCorner(path)) return true;
+
+  // Every input waypoint kept: compare each one with the path at its own path parameter.
   const auto& wp_pos = path.waypointPositions();
   if (static_cast<std::size_t>(wp_pos.size()) == points.size()) {
     for (std::size_t i = 0; i < points.size(); ++i) {
-      const double dev =
-          (path.evalSingle(wp_pos[static_cast<Eigen::Index>(i)], 0) - points[i]).cwiseAbs().maxCoeff();
-      if (dev > 1e-9) return true;
+      const vegam::Vector q = path.evalSingle(wp_pos[toIndex(i)], 0);
+      if ((q - points[i]).cwiseAbs().maxCoeff() > kPositionTolerance) return true;
     }
     return false;
   }
+
+  // Some waypoints were collapsed: each must still lie on the straight polyline between breaks.
   const auto& breaks = path.breakpoints();
   const vegam::Vector break_s =
-      Eigen::Map<const vegam::Vector>(breaks.data(), static_cast<Eigen::Index>(breaks.size()));
+      Eigen::Map<const vegam::Vector>(breaks.data(), toIndex(breaks.size()));
   const vegam::Vectors break_q = path.eval(break_s, 0);
   for (const auto& p : points) {
     double best = kInf;
-    for (std::size_t k = 0; k + 1 < break_q.size(); ++k) {
+    for (std::size_t k = 0; k + 1 < break_q.size() && best > kPositionTolerance; ++k) {
       best = std::min(best, pointToSegmentLinf(p, break_q[k], break_q[k + 1]));
-      if (best <= 1e-9) break;
     }
-    if (best > 1e-9) return true;
+    if (best > kPositionTolerance) return true;
   }
   return false;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Dense sampling of the geometric path for collision checking
+// ---------------------------------------------------------------------------------------------
+
+/// Max weighted-L1 joint step between collision-checked states, as in OMPL's planning context.
 double longestValidSegment(const GroupLayout& layout, const Options& options) {
   double extent = 0.0;
   auto addExtent = [&](const JointModel* joint) {
     const double factor = joint->getDistanceFactor();
     if (!std::isfinite(factor) || factor < 0.0)
       throw std::invalid_argument("Invalid joint distance factor: " + joint->getName());
-    const double e = joint->getMaximumExtent() * factor;
-    if (!std::isfinite(e)) {
-      extent = kInf;
-      return false;
-    }
-    extent += e;
-    return true;
+    extent += joint->getMaximumExtent() * factor;
+    return std::isfinite(extent);
   };
+  bool bounded = true;
   for (const auto& a : layout.active) {
-    if (!addExtent(a.joint)) break;
+    if (!(bounded = addExtent(a.joint))) break;
   }
-  if (std::isfinite(extent)) {
-    for (const auto& m : layout.mimics) {
-      if (!addExtent(m.joint)) break;
-    }
+  for (std::size_t i = 0; bounded && i < layout.mimics.size(); ++i) {
+    bounded = addExtent(layout.mimics[i].joint);
   }
-  double step = std::isfinite(extent) && extent > 0.0
-                    ? extent * options.longest_valid_segment_fraction
-                    : kInf;
+
+  double step = bounded && extent > 0.0 ? extent * options.longest_valid_segment_fraction : kInf;
   if (options.max_solution_segment_length > 0.0) {
     step = std::min(step, options.max_solution_segment_length);
   }
@@ -595,363 +703,461 @@ double longestValidSegment(const GroupLayout& layout, const Options& options) {
   return step;
 }
 
+/// Upper bound on the weighted L1 norm of a monotone tangent between v0 and v1.
 double weightedTangentNorm(const GroupLayout& layout, const vegam::Vector& v0,
                            const vegam::Vector& v1) {
+  auto peak = [&](std::size_t i) {
+    return std::max(std::abs(v0[toIndex(i)]), std::abs(v1[toIndex(i)]));
+  };
   double sum = 0.0;
   for (std::size_t j = 0; j < layout.active.size(); ++j) {
-    const auto idx = static_cast<Eigen::Index>(j);
-    sum += layout.active[j].joint->getDistanceFactor() *
-           std::max(std::abs(v0[idx]), std::abs(v1[idx]));
+    sum += layout.active[j].joint->getDistanceFactor() * peak(j);
   }
   for (const auto& m : layout.mimics) {
-    const auto root = static_cast<Eigen::Index>(m.root_index);
-    sum += m.joint->getDistanceFactor() * std::abs(m.factor) *
-           std::max(std::abs(v0[root]), std::abs(v1[root]));
+    sum += m.joint->getDistanceFactor() * std::abs(m.factor) * peak(m.root_index);
   }
   return sum;
 }
 
-// Densely sample the geometric path before time parameterization so collision checking evaluates
-// states spaced at most `max_step` apart in MoveIt's weighted L1 joint metric (matching
-// ModelBasedPlanningContext::interpolateSolution()), while also preserving every breakpoint,
-// blend midpoint (corner apex), and input waypoint position.
-void samplePathForValidation(const RobotTrajectory& input, const GroupLayout& layout,
-                             const vegam::PiecewisePolyPath& path, const Options& options,
-                             double max_step, RobotTrajectory& samples) {
-  const auto* group = input.getGroup();
+/// Path parameters that must be sampled: breakpoints, blend midpoints (corner apexes) and input
+/// waypoints. Sorted, with near-duplicates merged; always starts and ends at the path ends.
+std::vector<double> validationAnchors(const vegam::PiecewisePolyPath& path) {
   const auto& breaks = path.breakpoints();
+  const auto& wp_pos = path.waypointPositions();
   const double s_start = breaks.front();
   const double s_end = breaks.back();
-  const double s_span = s_end - s_start;
 
-  std::vector<double> raw_anchors;
-  raw_anchors.reserve(breaks.size() * 2 + static_cast<std::size_t>(path.waypointPositions().size()));
+  std::vector<double> raw;
+  raw.reserve(breaks.size() * 2 + static_cast<std::size_t>(wp_pos.size()));
   for (std::size_t k = 0; k < path.numSegments(); ++k) {
-    raw_anchors.push_back(breaks[k]);
-    if (isBlendPiece(path, k)) {
-      // Always include each C2 blend's midpoint (maximum corner deviation).
-      raw_anchors.push_back(0.5 * (breaks[k] + breaks[k + 1]));
-    }
+    raw.push_back(breaks[k]);
+    if (isBlendPiece(path, k)) raw.push_back(0.5 * (breaks[k] + breaks[k + 1]));
   }
-  raw_anchors.push_back(s_end);
-  for (Eigen::Index i = 0; i < path.waypointPositions().size(); ++i) {
-    raw_anchors.push_back(std::clamp(path.waypointPositions()[i], s_start, s_end));
+  raw.push_back(s_end);
+  for (Eigen::Index i = 0; i < wp_pos.size(); ++i) {
+    raw.push_back(std::clamp(wp_pos[i], s_start, s_end));
   }
-  std::sort(raw_anchors.begin(), raw_anchors.end());
+  std::sort(raw.begin(), raw.end());
 
-  const double merge_tol = 1e-12 * s_span;
-  std::vector<double> anchors;
-  anchors.reserve(raw_anchors.size());
-  anchors.push_back(s_start);
-  for (double s : raw_anchors) {
+  const double merge_tol = 1e-12 * (s_end - s_start);
+  std::vector<double> anchors{s_start};
+  anchors.reserve(raw.size());
+  for (double s : raw) {
     if (s - anchors.back() > merge_tol && s_end - s > merge_tol) anchors.push_back(s);
   }
   anchors.push_back(s_end);
-  if (anchors.size() - 1 > kMaxValidationIntervals)
-    throw std::invalid_argument("Path exceeds the 100000-interval validation budget");
+  if (anchors.size() - 1 > kMaxValidationIntervals) throwValidationBudgetExceeded("Path");
+  return anchors;
+}
 
-  const auto anchor_count = static_cast<Eigen::Index>(anchors.size());
-  const vegam::Vector anchor_s = Eigen::Map<const vegam::Vector>(anchors.data(), anchor_count);
-  const vegam::Vectors anchor_v = path.eval(anchor_s, 1);
+/// [s0, s1] split into `count` equal intervals.
+struct SubSegment {
+  double s0;
+  double s1;
+  double length;  // Upper bound on the weighted L1 joint-space length of [s0, s1].
+  std::size_t count;
+};
 
-  struct SubSegment {
-    double s0;
-    double s1;
-    double length;  // JointModelGroup weighted L1 length bound on [s0, s1]
-    std::size_t count;
-  };
+/// Subdivide each anchor interval so that no step exceeds max_step. Each interval lies inside one
+/// polynomial piece where every joint tangent is monotone (constant on straight pieces, monotone
+/// on degree-6 blends), so the endpoint tangents bound its length.
+std::vector<SubSegment> subdivideAnchors(const GroupLayout& layout,
+                                         const vegam::PiecewisePolyPath& path,
+                                         const std::vector<double>& anchors, double max_step) {
+  const vegam::Vector anchor_s =
+      Eigen::Map<const vegam::Vector>(anchors.data(), toIndex(anchors.size()));
+  const vegam::Vectors tangents = path.eval(anchor_s, 1);
 
-  // Every [anchors[k], anchors[k+1]] lies inside a single polynomial piece where each joint's
-  // tangent q'_j(s) is monotone (constant on straight pieces, monotone on degree-6 blends).
   std::vector<SubSegment> segments;
   segments.reserve(anchors.size() - 1);
+  std::size_t total_intervals = 0;
   for (std::size_t k = 0; k + 1 < anchors.size(); ++k) {
     const double s0 = anchors[k];
     const double s1 = anchors[k + 1];
-    const double length = (s1 - s0) * weightedTangentNorm(layout, anchor_v[k], anchor_v[k + 1]);
-    segments.push_back({s0, s1, length, 0});
+    const double length = (s1 - s0) * weightedTangentNorm(layout, tangents[k], tangents[k + 1]);
+    const double raw_count = length / max_step;
+    if (!std::isfinite(raw_count) || raw_count > static_cast<double>(kMaxValidationIntervals))
+      throwValidationBudgetExceeded("Path");
+    const auto count = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(raw_count)));
+    if (count > kMaxValidationIntervals - total_intervals) throwValidationBudgetExceeded("Path");
+    total_intervals += count;
+    segments.push_back({s0, s1, length, count});
+  }
+  return segments;
+}
+
+/// Add `extra` intervals: proportionally to length, then to the segments with the longest
+/// remaining step. Zero-length paths are padded evenly.
+void distributeExtraIntervals(std::vector<SubSegment>& segments, std::size_t extra) {
+  double total_length = 0.0;
+  for (const auto& seg : segments) total_length += seg.length;
+
+  if (!(total_length > 0.0)) {
+    const std::size_t base = extra / segments.size();
+    std::size_t remainder = extra % segments.size();
+    for (auto& seg : segments) {
+      seg.count += base + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) --remainder;
+    }
+    return;
   }
 
-  std::size_t total_intervals = 0;
+  std::size_t assigned = 0;
   for (auto& seg : segments) {
-    const double raw = seg.length / max_step;
-    if (!std::isfinite(raw) || raw > static_cast<double>(kMaxValidationIntervals))
-      throw std::invalid_argument("Path exceeds the 100000-interval validation budget");
-    seg.count = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(raw)));
-    if (seg.count > kMaxValidationIntervals - total_intervals)
-      throw std::invalid_argument("Path exceeds the 100000-interval validation budget");
-    total_intervals += seg.count;
+    const auto add = static_cast<std::size_t>(
+        std::floor(static_cast<double>(extra) * (seg.length / total_length)));
+    seg.count += add;
+    assigned += add;
   }
 
-  const std::size_t min_waypoints =
-      options.minimum_waypoint_count > 1 ? static_cast<std::size_t>(options.minimum_waypoint_count)
-                                         : 2;
+  using Entry = std::pair<double, std::size_t>;  // (step length, segment index)
+  auto stepOf = [&](std::size_t k) {
+    return segments[k].length / static_cast<double>(segments[k].count);
+  };
+  std::priority_queue<Entry> longest_step;
+  for (std::size_t k = 0; k < segments.size(); ++k) longest_step.emplace(stepOf(k), k);
+  for (std::size_t remaining = extra - assigned; remaining > 0; --remaining) {
+    const std::size_t k = longest_step.top().second;
+    longest_step.pop();
+    ++segments[k].count;
+    longest_step.emplace(stepOf(k), k);
+  }
+}
+
+/// Honour MoveIt's minimum_waypoint_count by adding intervals where needed.
+void ensureMinimumWaypoints(std::vector<SubSegment>& segments, const Options& options) {
+  const std::size_t min_waypoints = options.minimum_waypoint_count > 1
+                                        ? static_cast<std::size_t>(options.minimum_waypoint_count)
+                                        : 2;
   if (min_waypoints - 1 > kMaxValidationIntervals)
-    throw std::invalid_argument("minimum_waypoint_count exceeds the 100000-interval budget");
-
-  const std::size_t eventual_states = 1 + total_intervals;
-  if (eventual_states < min_waypoints) {
-    const std::size_t target_intervals = min_waypoints - 1;
-    const std::size_t extra = target_intervals - total_intervals;
-    double total_length = 0.0;
-    for (const auto& seg : segments) total_length += seg.length;
-    if (total_length > 0.0) {
-      std::size_t assigned = 0;
-      for (auto& seg : segments) {
-        const std::size_t add = static_cast<std::size_t>(
-            std::floor(static_cast<double>(extra) * (seg.length / total_length)));
-        seg.count += add;
-        assigned += add;
-      }
-      std::size_t remaining = extra - assigned;
-      if (remaining > 0) {
-        using Entry = std::pair<double, std::size_t>;
-        std::priority_queue<Entry> heap;
-        for (std::size_t k = 0; k < segments.size(); ++k) {
-          heap.emplace(segments[k].length / static_cast<double>(segments[k].count), k);
-        }
-        while (remaining-- > 0) {
-          const std::size_t k = heap.top().second;
-          heap.pop();
-          ++segments[k].count;
-          heap.emplace(segments[k].length / static_cast<double>(segments[k].count), k);
-        }
-      }
-    } else {
-      const std::size_t base = extra / segments.size();
-      std::size_t rem = extra % segments.size();
-      for (auto& seg : segments) {
-        seg.count += base + (rem > 0 ? 1 : 0);
-        if (rem > 0) --rem;
-      }
-    }
-    total_intervals = target_intervals;
+    throw std::invalid_argument("minimum_waypoint_count exceeds the " +
+                                std::to_string(kMaxValidationIntervals) + "-interval budget");
+  std::size_t total_intervals = 0;
+  for (const auto& seg : segments) total_intervals += seg.count;
+  if (total_intervals + 1 < min_waypoints) {
+    distributeExtraIntervals(segments, min_waypoints - 1 - total_intervals);
   }
+}
 
-  vegam::Vector sample_s(static_cast<Eigen::Index>(total_intervals + 1));
+vegam::Vector sampleParameters(const std::vector<SubSegment>& segments) {
+  std::size_t total_intervals = 0;
+  for (const auto& seg : segments) total_intervals += seg.count;
+
+  vegam::Vector s(toIndex(total_intervals + 1));
   Eigen::Index idx = 0;
-  sample_s[idx++] = segments.front().s0;
+  s[idx++] = segments.front().s0;
   for (const auto& seg : segments) {
-    for (std::size_t j = 1; j <= seg.count; ++j) {
+    for (std::size_t j = 1; j < seg.count; ++j) {
       const double t = static_cast<double>(j) / static_cast<double>(seg.count);
-      sample_s[idx++] = (j == seg.count) ? seg.s1 : seg.s0 + t * (seg.s1 - seg.s0);
+      s[idx++] = seg.s0 + t * (seg.s1 - seg.s0);
     }
+    s[idx++] = seg.s1;  // Exact anchor, free of rounding.
   }
+  return s;
+}
 
-  const vegam::Vectors q = path.eval(sample_s, 0);
-  RobotState state(input.getFirstWayPoint());
-  state.zeroVelocities();
-  state.zeroAccelerations();
-  for (const auto& qi : q) {
-    if (!qi.allFinite()) throw std::runtime_error("Non-finite blended path sample");
-    layout.writeStatePositions(state, qi);
-    if (!state.satisfiesBounds(group, 1e-9))
+/// Densely sample the geometric path before time parameterization so collision checking sees
+/// states at most `max_step` apart in MoveIt's weighted L1 joint metric (matching
+/// ModelBasedPlanningContext::interpolateSolution()), including every breakpoint, blend apex and
+/// input waypoint.
+RobotTrajectory samplePathForValidation(const RobotTrajectory& input, const GroupLayout& layout,
+                                        const vegam::PiecewisePolyPath& path,
+                                        const Options& options, double max_step) {
+  std::vector<SubSegment> segments =
+      subdivideAnchors(layout, path, validationAnchors(path), max_step);
+  ensureMinimumWaypoints(segments, options);
+
+  const auto* group = input.getGroup();
+  RobotTrajectory samples(input.getRobotModel(), group);
+  RobotState state = restStateFrom(input);
+  for (const auto& q : path.eval(sampleParameters(segments), 0)) {
+    if (!q.allFinite()) throw std::runtime_error("Non-finite blended path sample");
+    layout.writeStatePositions(state, q);
+    if (!state.satisfiesBounds(group, kPositionTolerance))
       throw std::runtime_error("Joint bounds violated on the blended path");
     state.update();
     samples.addSuffixWayPoint(state, 0.0);
   }
+  return samples;
 }
 
-void parameterizePath(const RobotTrajectory& input, const GroupLayout& layout,
-                      const EffectiveLimits& lim, const vegam::Vectors& points,
-                      const vegam::PiecewisePolyPathPtr& path,
-                      const vegam::LinearConstraintPtrs& constraints,
-                      const ToolVelocityFn& tool_vel, double max_cartesian_speed, double period,
-                      RobotTrajectory& output) {
-  const auto* group = input.getGroup();
+// ---------------------------------------------------------------------------------------------
+// Time parameterization
+// ---------------------------------------------------------------------------------------------
+
+vegam::LinearConstraintPtrs buildConstraints(const EffectiveLimits& lim,
+                                             const ToolVelocityFn& tool_vel,
+                                             double max_cartesian_speed) {
+  using vegam::constraint::Limits;
+  vegam::LinearConstraintPtrs constraints{
+      std::make_shared<vegam::constraint::JointVelocity>(Limits(lim.vmin, lim.vmax)),
+      std::make_shared<vegam::constraint::JointAcceleration>(Limits(lim.amin, lim.amax))};
+  // Joints without a jerk limit are passed as (-inf, inf).
+  if (lim.any_jerk) {
+    constraints.push_back(
+        std::make_shared<vegam::constraint::JointJerk>(Limits(lim.jmin, lim.jmax)));
+  }
+  if (tool_vel) {
+    constraints.push_back(
+        std::make_shared<vegam::constraint::ToolVelocityNorm>(tool_vel, max_cartesian_speed));
+  }
+  return constraints;
+}
+
+/// vegam enforces limits on its own grid; also check the samples MoveIt will actually execute.
+void checkSample(const GroupLayout& layout, const EffectiveLimits& lim,
+                 const vegam::Vector& position, const vegam::Vector& velocity,
+                 const vegam::Vector& acceleration, const vegam::Vector& jerk,
+                 const ToolVelocityFn& tool_vel, double max_cartesian_speed) {
+  // Limits straddle zero, so scaling both ends outward widens the interval.
+  auto within = [](double x, double lo, double hi) {
+    return x >= lo * (1.0 + kLimitMargin) && x <= hi * (1.0 + kLimitMargin);
+  };
+  for (std::size_t j = 0; j < layout.active.size(); ++j) {
+    const auto i = toIndex(j);
+    const bool jerk_ok = !lim.hasJerkLimit(i) || within(jerk[i], lim.jmin[i], lim.jmax[i]);
+    if (!within(velocity[i], lim.vmin[i], lim.vmax[i]) ||
+        !within(acceleration[i], lim.amin[i], lim.amax[i]) || !jerk_ok)
+      throw std::runtime_error("Sampled motion exceeds limits for " + layout.active[j].name);
+  }
+  if (tool_vel && max_cartesian_speed > 0.0) {
+    const double speed = tool_vel(position, velocity).norm();
+    if (!std::isfinite(speed) || speed > max_cartesian_speed * (1.0 + kLimitMargin))
+      throw std::runtime_error("Sampled motion exceeds max_cartesian_speed");
+  }
+}
+
+/// Everything needed to time a path, fixed for the duration of one parameterize() call.
+struct TimingProblem {
+  const RobotTrajectory& input;
+  const GroupLayout& layout;
+  const EffectiveLimits& limits;
+  const vegam::LinearConstraintPtrs& constraints;
+  const ToolVelocityFn& tool_velocity;
+  double max_cartesian_speed;
+  double sample_period;
+};
+
+/// Time `path` with vegam and sample it on a uniform `sample_period` grid.
+RobotTrajectoryPtr timePath(const TimingProblem& problem, const vegam::Vectors& points,
+                            const vegam::PiecewisePolyPathPtr& path) {
+  const auto* group = problem.input.getGroup();
+  const double period = problem.sample_period;
 
   vegam::PlanOptions settings;
   settings.cycle_time = period;
   settings.enforcement.tolerance = 1e-9;
-  const auto result = vegam::plan(path, constraints, settings);
+  const auto result = vegam::plan(path, problem.constraints, settings);
   if (!result.ok()) throw std::runtime_error(result.data.message);
 
-  RobotState state(input.getFirstWayPoint());
-  state.zeroVelocities();
-  state.zeroAccelerations();
+  auto output = std::make_shared<RobotTrajectory>(problem.input.getRobotModel(), group);
+  RobotState state = restStateFrom(problem.input);
 
   if (result.data.stationary || result.trajectory->duration() == 0.0) {
-    layout.writeStatePositions(state, points.front());
-    state.update();
-    output.addSuffixWayPoint(state, 0.0);
-    layout.writeStatePositions(state, points.back());
-    state.update();
-    output.addSuffixWayPoint(state, period);
-    return;
+    for (const auto* q : {&points.front(), &points.back()}) {
+      problem.layout.writeStatePositions(state, *q);
+      state.update();
+      output->addSuffixWayPoint(state, output->empty() ? 0.0 : period);
+    }
+    return output;
   }
 
   if (result.trajectory->duration() / period > static_cast<double>(kMaxValidationIntervals))
-    throw std::invalid_argument("Motion exceeds the 100000-interval validation budget");
+    throwValidationBudgetExceeded("Motion");
 
   vegam::Vector times;
   vegam::Vectors q, qd, qdd, qddd;
   result.trajectory->sampleAtCycle(period, times, q, qd, qdd, qddd);
   for (Eigen::Index i = 0; i < times.size(); ++i) {
     if (!q[i].allFinite()) throw std::runtime_error("Non-finite trajectory sample");
-    checkSample(layout, lim, q[i], qd[i], qdd[i], qddd[i], tool_vel, max_cartesian_speed);
-    layout.writeStatePositions(state, q[i]);
-    layout.writeStateDerivatives(state, qd[i], qdd[i]);
-    if (!state.satisfiesBounds(group, 1e-9))
-      throw std::runtime_error("Joint bounds violated on the blended path");
+    checkSample(problem.layout, problem.limits, q[i], qd[i], qdd[i], qddd[i], problem.tool_velocity,
+                problem.max_cartesian_speed);
+    problem.layout.writeStatePositions(state, q[i]);
+    problem.layout.writeStateDerivatives(state, qd[i], qdd[i]);
+    if (!state.satisfiesBounds(group, kPositionTolerance))
+      throw std::runtime_error("Joint bounds violated on the timed trajectory");
     state.update();
-    output.addSuffixWayPoint(state, i ? times[i] - times[i - 1] : 0.0);
+    output->addSuffixWayPoint(state, i ? times[i] - times[i - 1] : 0.0);
   }
+  return output;
 }
 
-robot_trajectory::RobotTrajectoryPtr parameterizeImpl(
-    const RobotTrajectory& input, const MotionPlanRequest* req,
-    const planning_scene::PlanningScene* scene, const Options& options, double raw_v_scale,
-    double raw_a_scale, const LimitOverrides& overrides) {
-  const auto* group = input.getGroup();
-  if (!group || !input.getWayPointCount())
-    throw std::invalid_argument("Missing planning group or empty trajectory");
-  if (scene && input.getRobotModel() != scene->getRobotModel())
-    throw std::invalid_argument("Inconsistent robot model between trajectory and planning scene");
-  if (req && !req->group_name.empty() && req->group_name != group->getName())
-    throw std::invalid_argument("Inconsistent planning group between request and trajectory");
-  validateOptions(options);
+// ---------------------------------------------------------------------------------------------
+// Blending, scene validation and retries
+// ---------------------------------------------------------------------------------------------
 
-  if (req) {
-    if (!std::isfinite(req->max_cartesian_speed) || req->max_cartesian_speed < 0.0)
-      throw std::invalid_argument("max_cartesian_speed must be finite and nonnegative");
-    if (!req->trajectory_constraints.constraints.empty())
-      throw std::invalid_argument("trajectory_constraints are unsupported");
+/// Blend, collinear and smoothing tolerances; all are halved on each collision retry.
+struct BlendTolerances {
+  double blend;
+  double collinear;
+  double smooth;
+
+  void halve() {
+    blend *= 0.5;
+    collinear *= 0.5;
+    smooth *= 0.5;
+  }
+};
+
+struct CandidatePath {
+  vegam::PiecewisePolyPathPtr path;
+  bool deviates_from_input = false;  // See pathDeviatesFromPolyline().
+};
+
+template <typename BoundedOptions>
+void setPositionBounds(BoundedOptions& opts, const EffectiveLimits& lim) {
+  if (!lim.any_pos_bound) return;
+  opts.lower_bound = lim.pos_lo;
+  opts.upper_bound = lim.pos_hi;
+}
+
+/// Build a C2 path through the planner's waypoints (never from a previous attempt's blend).
+CandidatePath buildCandidatePath(const vegam::Vectors& points, const EffectiveLimits& lim,
+                                 const BlendTolerances& tol, std::int64_t retries) {
+  CandidatePath candidate;
+  try {
+    vegam::BlendedWaypointsOptions blend_opts;
+    blend_opts.collinear_tolerance = std::min(tol.collinear, tol.blend);
+    setPositionBounds(blend_opts, lim);
+    candidate.path = vegam::PiecewisePolyPath::blendedWaypoints(points, tol.blend, blend_opts);
+  } catch (const std::invalid_argument& e) {
+    if (retries == 0) throw;
+    throw std::runtime_error("Blended path still in collision after " + std::to_string(retries) +
+                             " retries (" + e.what() + ")");
   }
 
-  const double v_scale = scaling(raw_v_scale);
-  const double a_scale = scaling(raw_a_scale);
-  const GroupLayout layout = buildLayout(*group);
-  const EffectiveLimits lim =
-      computeLimits(*group, layout, v_scale, a_scale, options.require_jerk_limits, overrides);
+  const bool blended_corner = hasBlendedCorner(*candidate.path);
+  candidate.deviates_from_input = pathDeviatesFromPolyline(*candidate.path, points);
 
-  vegam::LinearConstraintPtrs constraints{
-      std::make_shared<vegam::constraint::JointVelocity>(
-          vegam::constraint::Limits(lim.vmin, lim.vmax)),
-      std::make_shared<vegam::constraint::JointAcceleration>(
-          vegam::constraint::Limits(lim.amin, lim.amax))};
-  if (lim.any_jerk) {
-    constraints.push_back(std::make_shared<vegam::constraint::JointJerk>(
-        vegam::constraint::Limits(lim.jmin, lim.jmax)));
+  if (tol.smooth > 0.0 && blended_corner) {
+    vegam::PathSmoothingOptions smooth_opts;
+    setPositionBounds(smooth_opts, lim);
+    auto smoothed = std::dynamic_pointer_cast<vegam::PiecewisePolyPath>(
+        vegam::smoothPath(candidate.path, tol.smooth, vegam::Vector(), smooth_opts));
+    if (!smoothed) throw std::runtime_error("vegam::smoothPath did not return a PiecewisePolyPath");
+    candidate.path = std::move(smoothed);
+    candidate.deviates_from_input =
+        candidate.deviates_from_input || pathDeviatesFromPolyline(*candidate.path, points);
+  }
+  return candidate;
+}
+
+/// Checks trajectories against the planning scene and request constraints.
+class SceneValidator {
+ public:
+  SceneValidator(const planning_scene::PlanningScene& scene, const MotionPlanRequest& req,
+                 const std::string& group_name, std::int64_t max_retries)
+      : scene_(scene), req_(req), group_name_(group_name), max_retries_(max_retries) {}
+
+  bool isPathValid(const RobotTrajectory& trajectory,
+                   std::vector<std::size_t>* invalid = nullptr) const {
+    return scene_.isPathValid(trajectory, req_.path_constraints, req_.goal_constraints, group_name_,
+                              false, invalid);
   }
 
-  const double max_cartesian_speed = req ? req->max_cartesian_speed : 0.0;
-  ToolVelocityFn tool_vel;
-  if (max_cartesian_speed > 0.0) {
-    tool_vel = buildToolVelocityFn(input, layout, *req);
-    constraints.push_back(
-        std::make_shared<vegam::constraint::ToolVelocityNorm>(tool_vel, max_cartesian_speed));
-  }
-
-  checkEndpoints(input, layout, req, options.rest_velocity_tolerance);
-  const auto points = waypoints(input, layout, lim);
-
-  if (points.size() == 1) {
-    RobotState state(input.getFirstWayPoint());
-    state.zeroVelocities();
-    state.zeroAccelerations();
-    state.update();
-    if (scene) {
-      RobotTrajectory check(input.getRobotModel(), group);
-      check.addSuffixWayPoint(state, 0.0);
-      if (!scene->isPathValid(check, req->path_constraints, req->goal_constraints,
-                              group->getName()))
-        throw std::runtime_error(
-            "Trajectory failed scene validation at a fixed endpoint or on an unblended path");
-    }
-    auto output = std::make_shared<RobotTrajectory>(input.getRobotModel(), group);
-    output->addSuffixWayPoint(state, 0.0).addSuffixWayPoint(state, options.sample_period);
-    return output;
-  }
-
-  const double max_step = scene ? longestValidSegment(layout, options) : 0.0;
-  double tolerance = options.blend_tolerance;
-  double collinear_tol = options.collinear_tolerance;
-  double smooth_tol = options.smooth_tolerance;
-
-  auto checkValidationFailure = [&](const RobotTrajectory& checked,
-                                    const std::vector<std::size_t>& invalid, bool has_blend,
-                                    std::int64_t retries) {
-    // MoveIt also reports feasibility and path/goal violations as invalid waypoints.
+  /// Throws unless the failure is an interior collision that less blending could fix.
+  /// MoveIt also reports feasibility and path/goal constraint violations as invalid waypoints.
+  void requireRetryable(const RobotTrajectory& checked, const std::vector<std::size_t>& invalid,
+                        bool deviates_from_input, std::int64_t retries, double blend) const {
     // Blending cannot move either endpoint or alter an unsimplified collinear path.
-    if (invalid.empty() || invalid.front() == 0 ||
-        invalid.back() + 1 == checked.getWayPointCount() || !has_blend)
-      throw std::runtime_error(
-          "Trajectory failed scene validation at a fixed endpoint or on an unblended path");
+    const bool at_endpoint =
+        invalid.empty() || invalid.front() == 0 || invalid.back() + 1 == checked.getWayPointCount();
+    if (at_endpoint || !deviates_from_input) throw std::runtime_error(kSceneFailureAtFixedPoint);
     const bool collision = std::any_of(invalid.begin(), invalid.end(), [&](std::size_t i) {
-      return scene->isStateColliding(checked.getWayPoint(i), group->getName());
+      return scene_.isStateColliding(checked.getWayPoint(i), group_name_);
     });
     if (!collision)
       throw std::runtime_error("Blended trajectory failed feasibility or constraint checks");
-    if (retries >= options.max_blend_retries || tolerance * 0.5 == 0.0)
+    if (retries >= max_retries_ || blend * 0.5 == 0.0)
       throw std::runtime_error("Blended path still in collision after " + std::to_string(retries) +
                                " retries");
-  };
+  }
+
+ private:
+  const planning_scene::PlanningScene& scene_;
+  const MotionPlanRequest& req_;
+  const std::string& group_name_;
+  std::int64_t max_retries_;
+};
+
+/// A two-point, zero-duration-motion trajectory for inputs that never move.
+RobotTrajectoryPtr stationaryTrajectory(const RobotTrajectory& input, const Options& options,
+                                        const SceneValidator* validator) {
+  RobotState state = restStateFrom(input);
+  state.update();
+  if (validator) {
+    RobotTrajectory check(input.getRobotModel(), input.getGroup());
+    check.addSuffixWayPoint(state, 0.0);
+    if (!validator->isPathValid(check)) throw std::runtime_error(kSceneFailureAtFixedPoint);
+  }
+  auto output = std::make_shared<RobotTrajectory>(input.getRobotModel(), input.getGroup());
+  output->addSuffixWayPoint(state, 0.0).addSuffixWayPoint(state, options.sample_period);
+  return output;
+}
+
+/// Shared implementation. `req` and `scene` are either both set (planning-pipeline adapter, with
+/// scene validation and retries) or both null (scene-free TimeParameterization interface).
+RobotTrajectoryPtr parameterizeImpl(const RobotTrajectory& input, const MotionPlanRequest* req,
+                                    const planning_scene::PlanningScene* scene,
+                                    const Options& options, double raw_v_scale, double raw_a_scale,
+                                    const LimitOverrides& overrides) {
+  if (scene && !req) throw std::logic_error("Scene validation requires a motion plan request");
+  validateInputs(input, req, scene, options);
+
+  const auto& group = *input.getGroup();
+  const GroupLayout layout = buildLayout(group);
+  const EffectiveLimits limits =
+      computeLimits(group, layout, effectiveScaling(raw_v_scale), effectiveScaling(raw_a_scale),
+                    options.require_jerk_limits, overrides);
+
+  const double max_cartesian_speed = req ? req->max_cartesian_speed : 0.0;
+  const ToolVelocityFn tool_velocity =
+      max_cartesian_speed > 0.0 ? buildToolVelocityFn(input, layout, *req) : ToolVelocityFn{};
+  const vegam::LinearConstraintPtrs constraints =
+      buildConstraints(limits, tool_velocity, max_cartesian_speed);
+
+  checkEndpointsAtRest(input, layout, req, options.rest_velocity_tolerance);
+  const vegam::Vectors points = extractWaypoints(input, layout, limits);
+
+  std::optional<SceneValidator> validator;
+  if (scene) validator.emplace(*scene, *req, group.getName(), options.max_blend_retries);
+
+  if (points.size() == 1)
+    return stationaryTrajectory(input, options, validator ? &*validator : nullptr);
+
+  const TimingProblem problem{input,
+                              layout,
+                              limits,
+                              constraints,
+                              tool_velocity,
+                              max_cartesian_speed,
+                              options.sample_period};
+  const double max_step = validator ? longestValidSegment(layout, options) : 0.0;
+  BlendTolerances tol{options.blend_tolerance, options.collinear_tolerance,
+                      options.smooth_tolerance};
 
   for (std::int64_t retries = 0;; ++retries) {
-    // Always start from the planner's waypoints, never from a preceding blend.
-    vegam::PiecewisePolyPathPtr path;
-    try {
-      vegam::BlendedWaypointsOptions blend_opts;
-      blend_opts.collinear_tolerance = std::min(collinear_tol, tolerance);
-      if (lim.any_pos_bound) {
-        blend_opts.lower_bound = lim.pos_lo;
-        blend_opts.upper_bound = lim.pos_hi;
-      }
-      path = vegam::PiecewisePolyPath::blendedWaypoints(points, tolerance, blend_opts);
-    } catch (const std::invalid_argument& e) {
-      if (retries > 0) {
-        throw std::runtime_error("Blended path still in collision after " +
-                                 std::to_string(retries) + " retries (" + e.what() + ")");
-      }
-      throw;
-    }
+    const CandidatePath candidate = buildCandidatePath(points, limits, tol, retries);
+    std::vector<std::size_t> invalid;
 
-    const bool blended_corner = hasBlendedCorner(*path);
-    bool has_blend = blended_corner || pathDeviatesFromPolyline(*path, points);
-
-    if (smooth_tol > 0.0 && blended_corner) {
-      vegam::PathSmoothingOptions smooth_opts;
-      if (lim.any_pos_bound) {
-        smooth_opts.lower_bound = lim.pos_lo;
-        smooth_opts.upper_bound = lim.pos_hi;
-      }
-      auto smoothed = std::dynamic_pointer_cast<vegam::PiecewisePolyPath>(
-          vegam::smoothPath(path, smooth_tol, vegam::Vector(), smooth_opts));
-      if (!smoothed)
-        throw std::runtime_error("vegam::smoothPath did not return a PiecewisePolyPath");
-      path = std::move(smoothed);
-      has_blend = has_blend || pathDeviatesFromPolyline(*path, points);
-    }
-
-    if (scene) {
-      // Densely sample and validate the interpolated geometric path before running vegam.
-      RobotTrajectory path_samples(input.getRobotModel(), group);
-      samplePathForValidation(input, layout, *path, options, max_step, path_samples);
-      std::vector<std::size_t> invalid;
-      if (!scene->isPathValid(path_samples, req->path_constraints, req->goal_constraints,
-                              group->getName(), false, &invalid)) {
-        checkValidationFailure(path_samples, invalid, has_blend, retries);
-        tolerance *= 0.5;
-        collinear_tol *= 0.5;
-        smooth_tol *= 0.5;
+    // Validate the dense geometric path before spending time on parameterization.
+    if (validator) {
+      const RobotTrajectory samples =
+          samplePathForValidation(input, layout, *candidate.path, options, max_step);
+      if (!validator->isPathValid(samples, &invalid)) {
+        validator->requireRetryable(samples, invalid, candidate.deviates_from_input, retries,
+                                    tol.blend);
+        tol.halve();
         continue;
       }
     }
 
-    auto output = std::make_shared<RobotTrajectory>(input.getRobotModel(), group);
-    parameterizePath(input, layout, lim, points, path, constraints, tool_vel, max_cartesian_speed,
-                     options.sample_period, *output);
-    if (!scene) return output;
+    RobotTrajectoryPtr output = timePath(problem, points, candidate.path);
+    if (!validator || validator->isPathValid(*output, &invalid)) return output;
 
-    std::vector<std::size_t> invalid;
-    if (scene->isPathValid(*output, req->path_constraints, req->goal_constraints, group->getName(),
-                           false, &invalid))
-      return output;
-
-    checkValidationFailure(*output, invalid, has_blend, retries);
-    tolerance *= 0.5;
-    collinear_tol *= 0.5;
-    smooth_tol *= 0.5;
+    validator->requireRetryable(*output, invalid, candidate.deviates_from_input, retries,
+                                tol.blend);
+    tol.halve();
   }
 }
 
@@ -959,8 +1165,8 @@ bool computeTimeStampsImpl(RobotTrajectory& trajectory, const Options& options, 
                            double a_scale, const LimitOverrides& overrides) {
   if (trajectory.empty()) return true;
   try {
-    auto out = parameterizeImpl(trajectory, nullptr, nullptr, options, v_scale, a_scale, overrides);
-    trajectory = *out;
+    trajectory =
+        *parameterizeImpl(trajectory, nullptr, nullptr, options, v_scale, a_scale, overrides);
     return true;
   } catch (const std::exception& e) {
     RCLCPP_ERROR(rclcpp::get_logger("vegam_moveit"), "Vegam time parameterization failed: %s",
@@ -970,10 +1176,9 @@ bool computeTimeStampsImpl(RobotTrajectory& trajectory, const Options& options, 
 }
 }  // namespace
 
-robot_trajectory::RobotTrajectoryPtr parameterize(const RobotTrajectory& input,
-                                                  const MotionPlanRequest& req,
-                                                  const planning_scene::PlanningScene& scene,
-                                                  const Options& options) {
+RobotTrajectoryPtr parameterize(const RobotTrajectory& input, const MotionPlanRequest& req,
+                                const planning_scene::PlanningScene& scene,
+                                const Options& options) {
   return parameterizeImpl(input, &req, &scene, options, req.max_velocity_scaling_factor,
                           req.max_acceleration_scaling_factor, LimitOverrides{});
 }
