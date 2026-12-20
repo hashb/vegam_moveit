@@ -23,7 +23,7 @@ Unmodified `moveit_resources_panda_moveit_config/config/joint_limits.yaml` limit
 - **Scaling factors**: vel=1, acc=1
 - Panda arm starting at 'ready', avoiding cuboid box1 (0.1 x 1.5 x 0.5 m at (0.48, 0.0, 0.25)) to reach pose (0.7, 0.0, 0.59), quat (x=-1, y=0, z=0, w=0).
 
-| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
+| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End \|v\| (rad/s) | Start/End \|a\| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | TOTG (tol=0.1, dt=0.1) | OK | 1.730 | 19 | 0.33 | 29.74/100.00 | yes/NO | 2.13e-03/5.82e-17 | 2.13e+00/2.13e+00 | 81.1%/81.9% | 100.0%/100.5% | 42.5 (14%) | 5.6 | 0.0000 | 0.00 | yes/yes |
 | TOTG (tol=0.1, dt=0.004) | OK | 1.730 | 434 | 0.54 | 1.74/4.00 | yes/NO | 2.13e-03/5.82e-17 | 2.13e+00/2.13e+00 | 84.6%/84.4% | 100.0%/112.8% | 1063.2 (354%) | 27.8 | 0.0000 | 0.00 | yes/yes |
@@ -48,7 +48,7 @@ Unmodified `moveit_resources_panda_moveit_config/config/joint_limits.yaml` limit
 - **Scaling factors**: vel=0.5, acc=0.5
 - Panda arm starting at 'ready', avoiding cuboid box1 (0.1 x 1.5 x 0.5 m at (0.48, 0.0, 0.25)) to reach pose (0.7, 0.0, 0.59), quat (x=-1, y=0, z=0, w=0).
 
-| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
+| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End \|v\| (rad/s) | Start/End \|a\| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | TOTG (tol=0.1, dt=0.1) | OK | 2.485 | 26 | 0.54 | 85.46/100.00 | yes/NO | 1.06e-03/2.91e-17 | 1.06e+00/1.06e+00 | 100.0%/100.0% | 100.0%/100.7% | 10.6 (4%) | 1.6 | 0.0000 | 0.00 | yes/yes |
 | TOTG (tol=0.1, dt=0.004) | OK | 2.485 | 623 | 0.90 | 1.46/4.00 | yes/NO | 1.06e-03/2.91e-17 | 1.06e+00/1.06e+00 | 100.0%/100.0% | 100.0%/118.6% | 265.8 (89%) | 8.2 | 0.0000 | 0.00 | yes/yes |
@@ -74,7 +74,7 @@ Unmodified `moveit_resources_panda_moveit_config/config/joint_limits.yaml` limit
 - **Scaling factors**: vel=1, acc=1
 - Cartesian triangle starting at (0.55, -0.05, 0.8), quat (w=1.0), stepping down 0.2 m, right 0.2 m, and diagonally back up/left/back with eef_step=0.01 m.
 
-| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
+| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End \|v\| (rad/s) | Start/End \|a\| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | TOTG (tol=0.1, dt=0.1) | OK | 2.318 | 25 | 2.20 | 17.88/100.00 | yes/NO | 2.65e-03/1.02e-16 | 2.65e+00/3.39e+00 | 53.8%/52.5% | 100.2%/100.9% | 68.1 (23%) | 13.9 | 0.0020 | 1.07 | yes/yes |
 | TOTG (tol=0.1, dt=0.004) | OK | 2.318 | 581 | 2.64 | 1.88/4.00 | yes/NO | 2.65e-03/1.02e-16 | 2.65e+00/3.39e+00 | 53.8%/53.8% | 100.4%/119.2% | 1313.2 (438%) | 72.3 | 0.0020 | 1.34 | yes/yes |
@@ -99,7 +99,7 @@ Unmodified `moveit_resources_panda_moveit_config/config/joint_limits.yaml` limit
 - **Scaling factors**: vel=1, acc=1
 - Panda arm swinging from LEFT [1.35, 0.35, 0, -1.75, 0, 2.1, 0.785] to RIGHT [-1.35, 0.35, 0, -1.75, 0, 2.1, 0.785] around a central pillar (0.12 x 0.12 x 0.9 m at (0.55, 0.0, 0.45)).
 
-| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
+| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End \|v\| (rad/s) | Start/End \|a\| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | TOTG (tol=0.1, dt=0.1) | OK | 3.136 | 33 | 1.17 | 36.36/100.00 | yes/NO | 2.82e-03/1.28e-16 | 2.82e+00/3.75e+00 | 100.0%/100.0% | 100.0%/100.6% | 56.3 (19%) | 9.0 | 0.0148 | 1.94 | yes/yes |
 | TOTG (tol=0.1, dt=0.004) | OK | 3.136 | 786 | 1.66 | 0.36/4.00 | yes/NO | 2.82e-03/1.28e-16 | 2.82e+00/3.75e+00 | 100.0%/100.0% | 100.4%/116.0% | 1457.0 (486%) | 43.1 | 0.0187 | 3.30 | yes/yes |
@@ -124,7 +124,7 @@ Unmodified `moveit_resources_panda_moveit_config/config/joint_limits.yaml` limit
 - **Scaling factors**: vel=1, acc=1
 - 11-waypoint U-turn path on panda_joint1 (0.0 -> +0.5 -> 0.0 rad) with other joints held at 'ready'. Tests corner/reversal handling and acceleration limits.
 
-| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
+| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Uniform dt (int/all) | Start/End \|v\| (rad/s) | Start/End \|a\| (rad/s^2) | Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | Scene Valid (wp/dense col) |
 |---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | TOTG (tol=0.1, dt=0.1) | FAIL: `TOTG computeTimeStamps returned false` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 | TOTG (tol=0.1, dt=0.004) | FAIL: `TOTG computeTimeStamps returned false` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |

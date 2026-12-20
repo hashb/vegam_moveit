@@ -224,7 +224,7 @@ def write_summary_md(data, out_path):
         lines.append(f"- {sc['description']}\n")
         lines.append(
             "| Method | Status | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | "
-            "Uniform dt (int/all) | Start/End |v| (rad/s) | Start/End |a| (rad/s^2) | "
+            "Uniform dt (int/all) | Start/End \\|v\\| (rad/s) | Start/End \\|a\\| (rad/s^2) | "
             "Peak Vel % (rep/fd) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s^3) | "
             "RMS Jerk fd (rad/s^3) | Joint Dev (rad) | EEF Dev (mm) | "
             "Scene Valid (wp/dense col) |"
@@ -234,7 +234,8 @@ def write_summary_md(data, out_path):
         )
         for m in sc["methods"]:
             if not m["success"]:
-                lines.append(f"| {m['label']} | FAIL: `{m['error']}` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |")
+                error = str(m["error"]).replace("|", "\\|")
+                lines.append(f"| {m['label']} | FAIL: `{error}` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |")
                 continue
             dt_str = f"{m['dt_min']*1e3:.2f}/{m['dt_max']*1e3:.2f}"
             uni_str = f"{fmt_bool(m['dt_uniform_interior'])}/{fmt_bool(m['dt_uniform_all'])}"
