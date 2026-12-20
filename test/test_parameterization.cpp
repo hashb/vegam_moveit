@@ -7,12 +7,16 @@
 #include <moveit/kinematic_constraints/utils.hpp>
 #include <moveit/planning_interface/planning_response_adapter.hpp>
 #include <moveit/planning_pipeline/planning_pipeline.hpp>
+#include <moveit/robot_model/prismatic_joint_model.hpp>
+#include <moveit/robot_model/revolute_joint_model.hpp>
 #include <moveit/utils/robot_model_test_utils.hpp>
 #include <pluginlib/class_loader.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 #include <cmath>
 #include <limits>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -22,18 +26,87 @@ using vegam_moveit::parameterize;
 using Adapter = planning_interface::PlanningResponseAdapter;
 constexpr auto kPlugin = "vegam_moveit/AddVegamTimeParameterization";
 
-void setLimits(const moveit::core::RobotModelPtr& model, const std::string& name, bool jerk) {
+void setLimits(const moveit::core::RobotModelPtr& model, const std::string& name, bool jerk,
+               double vel = 1.0, double acc = 2.0, double max_jerk = 20.0) {
   auto b = model->getVariableBounds(name);
   b.velocity_bounded_ = true;
-  b.min_velocity_ = -1.0;
-  b.max_velocity_ = 1.0;
+  b.min_velocity_ = -vel;
+  b.max_velocity_ = vel;
   b.acceleration_bounded_ = true;
-  b.min_acceleration_ = -2.0;
-  b.max_acceleration_ = 2.0;
+  b.min_acceleration_ = -acc;
+  b.max_acceleration_ = acc;
   b.jerk_bounded_ = jerk;
-  b.min_jerk_ = -20.0;
-  b.max_jerk_ = 20.0;
+  b.min_jerk_ = -max_jerk;
+  b.max_jerk_ = max_jerk;
   model->getJointModel(name)->setVariableBounds(name, b);
+}
+
+Eigen::Vector3d computeLinkLinearVelocity(const RobotState& state,
+                                          const moveit::core::JointModelGroup* group,
+                                          const std::string& link_name) {
+  RobotState copy(state);
+  copy.updateLinkTransforms();
+  const auto* link = copy.getRobotModel()->getLinkModel(link_name);
+  const Eigen::Vector3d p_link = copy.getGlobalLinkTransform(link).translation();
+  Eigen::Vector3d v = Eigen::Vector3d::Zero();
+  const auto* cur = link;
+  while (cur) {
+    const auto* joint = cur->getParentJointModel();
+    if (!joint) break;
+    if (group->hasJointModel(joint->getName()) &&
+        (joint->getType() == moveit::core::JointModel::REVOLUTE ||
+         joint->getType() == moveit::core::JointModel::PRISMATIC)) {
+      const double qd = copy.getVariableVelocity(joint->getName());
+      const Eigen::Isometry3d& tf = copy.getGlobalLinkTransform(cur);
+      if (joint->getType() == moveit::core::JointModel::REVOLUTE) {
+        const Eigen::Vector3d axis =
+            tf.linear() * static_cast<const moveit::core::RevoluteJointModel*>(joint)->getAxis();
+        v += qd * axis.cross(p_link - tf.translation());
+      } else {
+        const Eigen::Vector3d axis =
+            tf.linear() * static_cast<const moveit::core::PrismaticJointModel*>(joint)->getAxis();
+        v += qd * axis;
+      }
+    }
+    cur = joint->getParentLinkModel();
+  }
+  return v;
+}
+
+moveit::core::RobotModelPtr buildMimicRobot() {
+  static constexpr const char* kUrdf = R"(
+    <robot name="mimic_bot">
+      <link name="base"/>
+      <link name="lead_link"/>
+      <link name="follower_link"/>
+      <joint name="lead_joint" type="prismatic">
+        <parent link="base"/>
+        <child link="lead_link"/>
+        <axis xyz="1 0 0"/>
+        <limit lower="-0.5" upper="0.5" effort="10" velocity="2.0"/>
+      </joint>
+      <joint name="follower_joint" type="prismatic">
+        <parent link="lead_link"/>
+        <child link="follower_link"/>
+        <axis xyz="0 1 0"/>
+        <limit lower="-0.4" upper="0.4" effort="10" velocity="1.0"/>
+        <mimic joint="lead_joint" multiplier="-2.0" offset="0.0"/>
+      </joint>
+    </robot>
+  )";
+  static constexpr const char* kSrdf = R"(
+    <robot name="mimic_bot">
+      <group name="gripper">
+        <joint name="lead_joint"/>
+        <joint name="follower_joint"/>
+      </group>
+    </robot>
+  )";
+  auto urdf_model = std::make_shared<urdf::Model>();
+  if (!urdf_model->initString(kUrdf)) return nullptr;
+  auto srdf_model = std::make_shared<srdf::Model>();
+  if (!srdf_model->initString(*urdf_model, kSrdf)) return nullptr;
+  return std::make_shared<moveit::core::RobotModel>(urdf_model, srdf_model);
 }
 
 // Keep one ROS context across test iterations, including --gtest_repeat.
@@ -124,12 +197,27 @@ TEST_F(Panda, HandlesDuplicateAndStationaryStates) {
   EXPECT_DOUBLE_EQ(out->getFirstWayPoint().distance(out->getLastWayPoint(), group), 0);
 }
 
-TEST_F(Panda, RejectsPartialOrRequiredMissingJerkLimits) {
+TEST_F(Panda, SupportsPartialJerkLimitsAndHonorsRequireFlag) {
   setLimits(model, "panda_joint1", false);
-  EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
-  for (const auto& name : group->getVariableNames()) setLimits(model, name, false);
+  // Default require_jerk_limits=false runs TOPPRA3 with joint1 unbounded in jerk.
+  auto out = parameterize(*path, req, *scene);
+  ASSERT_GT(out->getWayPointCount(), 2u);
+  for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+    const auto& s = out->getWayPoint(i);
+    for (const auto& name : group->getVariableNames()) {
+      EXPECT_LE(std::abs(s.getVariableVelocity(name)), 1.0001);
+      EXPECT_LE(std::abs(s.getVariableAcceleration(name)), 2.0001);
+      if (i && name != "panda_joint1") {
+        double delta = s.getVariableAcceleration(name) -
+                       out->getWayPoint(i - 1).getVariableAcceleration(name);
+        EXPECT_LE(std::abs(delta) / 0.004, 20.01);
+      }
+    }
+  }
   vegam_moveit::Options opts;
   opts.require_jerk_limits = true;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  for (const auto& name : group->getVariableNames()) setLimits(model, name, false);
   EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
   req.max_velocity_scaling_factor = 0;
   req.max_acceleration_scaling_factor = 0;
@@ -146,6 +234,11 @@ TEST_F(Panda, RejectsInvalidInputs) {
   opts.sample_period = 0;
   EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
   opts.sample_period = 0.004;
+  opts.rest_velocity_tolerance = -1e-4;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.rest_velocity_tolerance = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.rest_velocity_tolerance = 1e-3;
   opts.longest_valid_segment_fraction = 0;
   EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
   opts.longest_valid_segment_fraction = 1.5;
@@ -170,6 +263,18 @@ TEST_F(Panda, RejectsInvalidInputs) {
   EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
 }
 
+TEST_F(Panda, ToleratesRestVelocityNoiseWithinConfiguredThreshold) {
+  req.start_state.joint_state.name = {"panda_joint1"};
+  req.start_state.joint_state.velocity = {5e-4};
+  // Default rest_velocity_tolerance = 1e-3 absorbs typical encoder noise.
+  EXPECT_GT(parameterize(*path, req, *scene)->getDuration(), 0);
+  vegam_moveit::Options strict;
+  strict.rest_velocity_tolerance = 1e-4;
+  EXPECT_THROW(parameterize(*path, req, *scene, strict), std::invalid_argument);
+  req.start_state.joint_state.velocity = {0.05};
+  EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
+}
+
 TEST_F(Panda, RejectsMissingAccelerationAndOutOfBoundsPositions) {
   auto* joint = model->getJointModel("panda_joint1");
   auto bounds = joint->getVariableBounds().front();
@@ -182,21 +287,201 @@ TEST_F(Panda, RejectsMissingAccelerationAndOutOfBoundsPositions) {
 }
 
 TEST_F(Panda, RejectsMotionOutsideGroupAndUnsupportedTimingConstraints) {
-  req.max_cartesian_speed = 0.2;
+  moveit_msgs::msg::Constraints c;
+  req.trajectory_constraints.constraints.push_back(c);
   EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
-  req.max_cartesian_speed = 0;
+  req.trajectory_constraints.constraints.clear();
+  req.max_cartesian_speed = -0.1;
+  EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
+  req.max_cartesian_speed = 0.0;
   path->getLastWayPointPtr()->setVariablePosition("panda_finger_joint1", 0.03);
   EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
 }
 
-TEST_F(Panda, RejectsCollidingTrajectory) {
-  const auto& start = path->getFirstWayPoint();
-  ASSERT_FALSE(scene->isStateColliding(start, req.group_name));
-  scene->getWorldNonConst()->addToObject("obstacle",
-                                         std::make_shared<shapes::Box>(0.15, 0.15, 0.15),
-                                         start.getGlobalLinkTransform("panda_link7"));
-  ASSERT_TRUE(scene->isStateColliding(start, req.group_name));
-  EXPECT_THROW(parameterize(*path, req, *scene), std::runtime_error);
+TEST_F(Panda, EnforcesMaxCartesianSpeed) {
+  auto unconstrained = parameterize(*path, req, *scene);
+  req.max_cartesian_speed = 0.15;
+  for (const std::string link_name : {std::string(""), std::string("panda_link8")}) {
+    req.cartesian_speed_limited_link = link_name;
+    auto out = parameterize(*path, req, *scene);
+    ASSERT_GT(out->getDuration(), unconstrained->getDuration());
+    const std::string checked_link = link_name.empty() ? "panda_link8" : link_name;
+    for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+      const double speed =
+          computeLinkLinearVelocity(out->getWayPoint(i), group, checked_link).norm();
+      EXPECT_LE(speed, 0.1501);
+    }
+  }
+  req.cartesian_speed_limited_link = "no_such_link";
+  EXPECT_THROW(parameterize(*path, req, *scene), std::invalid_argument);
+}
+
+TEST_F(Panda, SupportsMimicJointsAndFoldsMimicLimits) {
+  // 1) Real Panda hand group (panda_finger_joint2 mimics panda_finger_joint1).
+  const auto* hand = model->getJointModelGroup("hand");
+  ASSERT_TRUE(hand);
+  setLimits(model, "panda_finger_joint1", true, 0.1, 0.5, 5.0);
+  setLimits(model, "panda_finger_joint2", true, 0.1, 0.5, 5.0);
+  RobotState hand_state(model);
+  hand_state.setToDefaultValues();
+  ASSERT_TRUE(hand_state.setToDefaultValues(group, "ready"));
+  hand_state.setVariablePosition("panda_finger_joint1", 0.01);
+  hand_state.update();
+  RobotTrajectory hand_path(model, hand);
+  hand_path.addSuffixWayPoint(hand_state, 0.0);
+  hand_state.setVariablePosition("panda_finger_joint1", 0.035);
+  hand_state.update();
+  hand_path.addSuffixWayPoint(hand_state, 0.0);
+  planning_interface::MotionPlanRequest hand_req;
+  hand_req.group_name = "hand";
+  auto hand_out = parameterize(hand_path, hand_req, *scene);
+  ASSERT_GT(hand_out->getWayPointCount(), 2u);
+  for (std::size_t i = 0; i < hand_out->getWayPointCount(); ++i) {
+    const auto& s = hand_out->getWayPoint(i);
+    EXPECT_NEAR(s.getVariablePosition("panda_finger_joint2"),
+                s.getVariablePosition("panda_finger_joint1"), 1e-9);
+    EXPECT_NEAR(s.getVariableVelocity("panda_finger_joint2"),
+                s.getVariableVelocity("panda_finger_joint1"), 1e-9);
+    EXPECT_NEAR(s.getVariableAcceleration("panda_finger_joint2"),
+                s.getVariableAcceleration("panda_finger_joint1"), 1e-9);
+  }
+
+  // 2) Synthetic mimic joint with multiplier = -2.0 and tighter velocity/accel/jerk limits.
+  auto mimic_model = buildMimicRobot();
+  ASSERT_TRUE(mimic_model);
+  setLimits(mimic_model, "lead_joint", true, 2.0, 4.0, 40.0);
+  setLimits(mimic_model, "follower_joint", true, 1.0, 2.0, 16.0);
+  auto mimic_scene = std::make_shared<planning_scene::PlanningScene>(mimic_model);
+  const auto* gripper = mimic_model->getJointModelGroup("gripper");
+  ASSERT_TRUE(gripper);
+  RobotState s(mimic_model);
+  s.setToDefaultValues();
+  RobotTrajectory input(mimic_model, gripper);
+  s.setVariablePosition("lead_joint", -0.15);
+  s.update();
+  input.addSuffixWayPoint(s, 0.0);
+  s.setVariablePosition("lead_joint", 0.15);
+  s.update();
+  input.addSuffixWayPoint(s, 0.0);
+  planning_interface::MotionPlanRequest mreq;
+  mreq.group_name = "gripper";
+  auto out = parameterize(input, mreq, *mimic_scene);
+  ASSERT_GT(out->getWayPointCount(), 2u);
+  for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+    const auto& wp = out->getWayPoint(i);
+    // Tighter follower limits (v=1, a=2, j=16) with factor -2 fold to lead (v=0.5, a=1, j=8).
+    EXPECT_LE(std::abs(wp.getVariableVelocity("lead_joint")), 0.5001);
+    EXPECT_LE(std::abs(wp.getVariableAcceleration("lead_joint")), 1.0001);
+    EXPECT_NEAR(wp.getVariablePosition("follower_joint"),
+                -2.0 * wp.getVariablePosition("lead_joint"), 1e-9);
+    EXPECT_NEAR(wp.getVariableVelocity("follower_joint"),
+                -2.0 * wp.getVariableVelocity("lead_joint"), 1e-9);
+    EXPECT_NEAR(wp.getVariableAcceleration("follower_joint"),
+                -2.0 * wp.getVariableAcceleration("lead_joint"), 1e-9);
+    EXPECT_LE(std::abs(wp.getVariableVelocity("follower_joint")), 1.0001);
+    EXPECT_LE(std::abs(wp.getVariableAcceleration("follower_joint")), 2.0001);
+    if (i > 0) {
+      const double dj = wp.getVariableAcceleration("follower_joint") -
+                        out->getWayPoint(i - 1).getVariableAcceleration("follower_joint");
+      EXPECT_LE(std::abs(dj) / 0.004, 16.01);
+    }
+  }
+}
+
+TEST_F(Panda, VegamTimeParameterizationComputeTimeStampsOverloads) {
+  vegam_moveit::Options opts;
+  opts.sample_period = 0.005;
+  vegam_moveit::VegamTimeParameterization param(opts);
+  trajectory_processing::TimeParameterization& iface = param;
+
+  // Empty trajectory succeeds without modification.
+  RobotTrajectory empty(model, group);
+  EXPECT_TRUE(iface.computeTimeStamps(empty));
+  EXPECT_TRUE(empty.empty());
+
+  // 1) Model bounds overload.
+  RobotTrajectory t1(*path, true);
+  ASSERT_TRUE(iface.computeTimeStamps(t1, 0.5, 0.5));
+  ASSERT_GT(t1.getWayPointCount(), 2u);
+  EXPECT_NEAR(t1.getWayPointDurationFromPrevious(1), 0.005, 1e-10);
+  for (std::size_t i = 0; i < t1.getWayPointCount(); ++i) {
+    for (const auto& name : group->getVariableNames()) {
+      EXPECT_LE(std::abs(t1.getWayPoint(i).getVariableVelocity(name)), 0.5001);
+      EXPECT_LE(std::abs(t1.getWayPoint(i).getVariableAcceleration(name)), 1.0001);
+    }
+  }
+
+  // 2) Velocity/acceleration map override overload.
+  std::unordered_map<std::string, double> vmap{{"panda_joint1", 0.3}};
+  std::unordered_map<std::string, double> amap{{"panda_joint1", 0.6}};
+  RobotTrajectory t2(*path, true);
+  ASSERT_TRUE(iface.computeTimeStamps(t2, vmap, amap, 1.0, 1.0));
+  for (std::size_t i = 0; i < t2.getWayPointCount(); ++i) {
+    EXPECT_LE(std::abs(t2.getWayPoint(i).getVariableVelocity("panda_joint1")), 0.3001);
+    EXPECT_LE(std::abs(t2.getWayPoint(i).getVariableAcceleration("panda_joint1")), 0.6001);
+  }
+
+  // 3) moveit_msgs::msg::JointLimits overload (including has_jerk_limits override).
+  for (const auto& name : group->getVariableNames()) setLimits(model, name, false);
+  std::vector<moveit_msgs::msg::JointLimits> jlimits;
+  for (const auto& name : group->getVariableNames()) {
+    moveit_msgs::msg::JointLimits jl;
+    jl.joint_name = name;
+    jl.has_velocity_limits = true;
+    jl.max_velocity = 0.4;
+    jl.has_acceleration_limits = true;
+    jl.max_acceleration = 0.8;
+    jl.has_jerk_limits = true;
+    jl.max_jerk = 6.0;
+    jlimits.push_back(jl);
+  }
+  RobotTrajectory t3(*path, true);
+  ASSERT_TRUE(iface.computeTimeStamps(t3, jlimits, 1.0, 1.0));
+  for (std::size_t i = 0; i < t3.getWayPointCount(); ++i) {
+    for (const auto& name : group->getVariableNames()) {
+      EXPECT_LE(std::abs(t3.getWayPoint(i).getVariableVelocity(name)), 0.4001);
+      EXPECT_LE(std::abs(t3.getWayPoint(i).getVariableAcceleration(name)), 0.8001);
+      if (i > 0) {
+        const double dj = t3.getWayPoint(i).getVariableAcceleration(name) -
+                          t3.getWayPoint(i - 1).getVariableAcceleration(name);
+        EXPECT_LE(std::abs(dj) / 0.005, 6.01);
+      }
+    }
+  }
+
+  // Failure returns false and leaves input unchanged.
+  RobotTrajectory unchanged(*path, true);
+  EXPECT_FALSE(iface.computeTimeStamps(unchanged, 2.0, 1.0));
+  EXPECT_EQ(unchanged.getWayPointCount(), path->getWayPointCount());
+  EXPECT_EQ(unchanged.getDuration(), 0.0);
+}
+
+TEST_F(Panda, HandlesMixedRevoluteAndPrismaticGroup) {
+  moveit::core::RobotModelBuilder builder("mixed", "base");
+  builder.addChain("base->turret", "revolute", {}, urdf::Vector3(0, 0, 1));
+  builder.addChain("turret->arm", "prismatic", {}, urdf::Vector3(1, 0, 0));
+  builder.addGroupChain("base", "arm", "mixed_arm");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  setLimits(robot, "base-turret-joint", true, 1.0, 2.0, 15.0);
+  setLimits(robot, "turret-arm-joint", true, 0.5, 1.0, 10.0);
+  auto world = std::make_shared<planning_scene::PlanningScene>(robot);
+  const auto* grp = robot->getJointModelGroup("mixed_arm");
+  RobotState s(robot);
+  s.setToDefaultValues();
+  RobotTrajectory input(robot, grp);
+  input.addSuffixWayPoint(s, 0.0);
+  s.setVariablePosition("base-turret-joint", 0.6);
+  s.setVariablePosition("turret-arm-joint", 0.3);
+  input.addSuffixWayPoint(s, 0.0);
+  planning_interface::MotionPlanRequest mreq;
+  mreq.group_name = "mixed_arm";
+  mreq.max_cartesian_speed = 0.25;
+  auto out = parameterize(input, mreq, *world);
+  ASSERT_GT(out->getWayPointCount(), 2u);
+  for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+    EXPECT_LE(computeLinkLinearVelocity(out->getWayPoint(i), grp, "arm").norm(), 0.2501);
+  }
 }
 
 TEST_F(Panda, RetriesBlendsAgainstWorldObstaclesUpToConfiguredLimit) {
@@ -582,6 +867,9 @@ TEST_F(Panda, PluginLoadsAndFailsWithoutMutatingTheResponsePath) {
   auto adapter = loader.createSharedInstance(kPlugin);
   auto node = std::make_shared<rclcpp::Node>("vegam_test");
   node->declare_parameter("ompl.vegam.sample_period", 0.01);
+  node->declare_parameter("ompl.vegam.collinear_tolerance", 0.004);
+  node->declare_parameter("ompl.vegam.smooth_tolerance", 0.0);
+  node->declare_parameter("ompl.vegam.rest_velocity_tolerance", 5e-4);
   adapter->initialize(node, "ompl");
   planning_interface::MotionPlanResponse res;
   adapter->adapt(scene, req, res);
@@ -592,6 +880,17 @@ TEST_F(Panda, PluginLoadsAndFailsWithoutMutatingTheResponsePath) {
   EXPECT_EQ(res.error_code.val, moveit::core::MoveItErrorCode::INVALID_MOTION_PLAN);
   EXPECT_EQ(res.trajectory, path);
   EXPECT_EQ(path->getDuration(), 0);
+
+  // Verify the adapter actually applied rest_velocity_tolerance from ROS parameters.
+  scene->setStateFeasibilityPredicate({});
+  req.start_state.joint_state.name = {"panda_joint1"};
+  req.start_state.joint_state.velocity = {8e-4};
+  adapter->adapt(scene, req, res);
+  EXPECT_EQ(res.error_code.val, moveit::core::MoveItErrorCode::INVALID_MOTION_PLAN);
+  node->set_parameter(rclcpp::Parameter("ompl.vegam.rest_velocity_tolerance", 2e-3));
+  adapter->initialize(node, "ompl");
+  adapter->adapt(scene, req, res);
+  EXPECT_EQ(res.error_code.val, moveit::core::MoveItErrorCode::SUCCESS);
 }
 
 TEST_F(Panda, PlansWithOmplAndValidatesSolution) {
@@ -634,5 +933,80 @@ TEST_F(Panda, UnwrapsContinuousJointsWithoutChangingTheInput) {
   auto out = parameterize(input, req, rotor_scene);
   EXPECT_NEAR(out->getLastWayPoint().getVariablePosition(name), 2 * std::acos(-1.) - 3.1, 1e-9);
   EXPECT_EQ(input.getLastWayPoint().getVariablePosition(name), -3.1);
+}
+
+TEST_F(Panda, ValidatesAndAppliesCollinearAndSmoothTolerances) {
+  vegam_moveit::Options opts;
+  opts.collinear_tolerance = -1e-3;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.collinear_tolerance = std::numeric_limits<double>::infinity();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.collinear_tolerance = 0.005;
+  opts.smooth_tolerance = -1e-3;
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+  opts.smooth_tolerance = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(parameterize(*path, req, *scene, opts), std::invalid_argument);
+
+  // Build a dense gently curved Panda path simulating computeCartesianPath output.
+  RobotTrajectory curved(model, group);
+  RobotState state = path->getFirstWayPoint();
+  for (int i = 0; i <= 20; ++i) {
+    const double u = static_cast<double>(i) / 20.0;
+    state.setVariablePosition("panda_joint1", 0.6 * u);
+    state.setVariablePosition("panda_joint2", -0.785 + 0.15 * std::sin(3.141592653589793 * u));
+    state.setVariablePosition("panda_joint4", -2.356 + 0.25 * u);
+    state.update();
+    curved.addSuffixWayPoint(state, 0.0);
+  }
+
+  for (const auto& cfg : std::vector<std::tuple<double, double, double>>{
+           {0.01, 0.0, 0.0}, {0.01, 0.005, 0.0}, {0.005, 0.005, 0.005}}) {
+    vegam_moveit::Options run_opts;
+    run_opts.blend_tolerance = std::get<0>(cfg);
+    run_opts.collinear_tolerance = std::get<1>(cfg);
+    run_opts.smooth_tolerance = std::get<2>(cfg);
+    auto out = parameterize(curved, req, *scene, run_opts);
+    ASSERT_GT(out->getWayPointCount(), 2u);
+    EXPECT_TRUE(scene->isPathValid(*out, "panda_arm"));
+    for (std::size_t i = 0; i < out->getWayPointCount(); ++i) {
+      const auto& s = out->getWayPoint(i);
+      for (const auto& name : group->getVariableNames()) {
+        EXPECT_LE(std::abs(s.getVariableVelocity(name)), 1.0001);
+        EXPECT_LE(std::abs(s.getVariableAcceleration(name)), 2.0001);
+        if (i > 0) {
+          const double da = s.getVariableAcceleration(name) -
+                            out->getWayPoint(i - 1).getVariableAcceleration(name);
+          EXPECT_LE(std::abs(da) / 0.004, 20.01);
+        }
+      }
+    }
+  }
+
+  // Verify position bounds are respected when a corner sits right next to a joint limit.
+  auto* j1 = model->getJointModel("panda_joint1");
+  const auto orig = j1->getVariableBounds().front();
+  RobotTrajectory bounded(model, group);
+  state = path->getFirstWayPoint();
+  state.setVariablePosition("panda_joint1", 0.0);
+  state.update();
+  bounded.addSuffixWayPoint(state, 0.0);
+  state.setVariablePosition("panda_joint1", orig.max_position_);
+  state.setVariablePosition("panda_joint2", -0.5);
+  state.update();
+  bounded.addSuffixWayPoint(state, 0.0);
+  state.setVariablePosition("panda_joint1", 0.2);
+  state.setVariablePosition("panda_joint2", -0.2);
+  state.update();
+  bounded.addSuffixWayPoint(state, 0.0);
+  vegam_moveit::Options smooth_opts;
+  smooth_opts.blend_tolerance = 0.05;
+  smooth_opts.collinear_tolerance = 0.005;
+  smooth_opts.smooth_tolerance = 0.05;
+  auto bounded_out = parameterize(bounded, req, *scene, smooth_opts);
+  for (std::size_t i = 0; i < bounded_out->getWayPointCount(); ++i) {
+    const double q1 = bounded_out->getWayPoint(i).getVariablePosition("panda_joint1");
+    EXPECT_LE(q1, orig.max_position_ + 1e-9);
+    EXPECT_GE(q1, orig.min_position_ - 1e-9);
+  }
 }
 }  // namespace

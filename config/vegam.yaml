@@ -6,6 +6,13 @@ response_adapters:
 vegam:
   sample_period: 0.004
   blend_tolerance: 0.01
+  # Collapse nearly collinear intermediate waypoints (e.g. dense computeCartesianPath output)
+  # before corner blending; clamped to blend_tolerance (0 keeps all non-duplicate waypoints).
+  collinear_tolerance: 0.005
+  # Optional per-joint deviation tube (rad or m) for vegam::smoothPath() (0 disables).
+  smooth_tolerance: 0.0
+  # Max absolute endpoint velocity (rad/s or m/s) treated as rest (tolerates encoder noise).
+  rest_velocity_tolerance: 0.001
   max_blend_retries: 3
   require_jerk_limits: false
   # Optional pre-parameterization collision-checking density (defaults match OMPL's
