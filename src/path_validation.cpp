@@ -175,15 +175,17 @@ double longestValidSegment(const GroupLayout& layout, const Options& options) {
   for (const auto& a : layout.active) joints.push_back(a.joint);
   for (const auto& m : layout.mimics) joints.push_back(m.joint);
 
+  // Validate every factor (weightedTangentNorm() relies on them too) before summing extents.
   double extent = 0.0;
   for (const auto* joint : joints) {
     const double factor = joint->getDistanceFactor();
     if (!std::isfinite(factor) || factor < 0.0)
       throw std::invalid_argument("Invalid joint distance factor: " + joint->getName());
-    extent += joint->getMaximumExtent() * factor;
-    if (!std::isfinite(extent)) break;  // Unbounded joint: fall back to the length cap.
+    // A zero-weight joint adds no distance, even if unbounded (avoids inf * 0 = NaN).
+    if (factor > 0.0) extent += joint->getMaximumExtent() * factor;
   }
 
+  // An unbounded joint makes the extent infinite: fall back to max_solution_segment_length.
   double step = std::isfinite(extent) && extent > 0.0
                     ? extent * options.longest_valid_segment_fraction
                     : kInf;

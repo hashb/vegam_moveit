@@ -824,6 +824,43 @@ TEST_F(Panda, RejectsUnboundedPrismaticWithoutSegmentCap) {
   EXPECT_GT(parameterize(input, req, world, opts)->getDuration(), 0.0);
 }
 
+TEST_F(Panda, ValidatesDistanceFactorsAfterAnUnboundedJoint) {
+  moveit::core::RobotModelBuilder builder("unbounded2", "base");
+  builder.addChain("base->cart->slider", "prismatic");
+  builder.addGroupChain("base", "slider", "rail");
+  auto robot = builder.build();
+  ASSERT_TRUE(robot);
+  const auto first = robot->getVariableNames().at(0);
+  const auto second = robot->getVariableNames().at(1);
+  setLimits(robot, first, true);
+  setLimits(robot, second, true);
+  auto b = robot->getVariableBounds(first);
+  b.position_bounded_ = false;
+  b.min_position_ = -std::numeric_limits<double>::max();
+  b.max_position_ = std::numeric_limits<double>::max();
+  robot->getJointModel(first)->setVariableBounds(first, b);
+
+  planning_scene::PlanningScene world(robot);
+  RobotTrajectory input(robot, "rail");
+  RobotState s(robot);
+  s.setToDefaultValues();
+  input.addSuffixWayPoint(s, 0);
+  s.setVariablePosition(second, 0.3);
+  input.addSuffixWayPoint(s, 0);
+  req.group_name = "rail";
+
+  // A zero-weight unbounded joint adds no distance, so the bounded joint sets the step.
+  robot->getJointModel(first)->setDistanceFactor(0.0);
+  vegam_moveit::Options opts;
+  EXPECT_GT(parameterize(input, req, world, opts)->getDuration(), 0.0);
+
+  // A bad factor after an unbounded joint must still be rejected, even with a segment cap.
+  robot->getJointModel(first)->setDistanceFactor(1.0);
+  robot->getJointModel(second)->setDistanceFactor(-1.0);
+  opts.max_solution_segment_length = 0.05;
+  EXPECT_THROW(parameterize(input, req, world, opts), std::invalid_argument);
+}
+
 TEST_F(Panda, DoesNotRetryCollinearCollidingPath) {
   moveit::core::RobotModelBuilder builder("rail", "base");
   builder.addChain("base->cart", "prismatic");
