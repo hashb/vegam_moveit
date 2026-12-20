@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vegam_moveit · jerk-limited time parameterization for MoveIt 2</title>
-<meta name="description" content="Install vegam_moveit, a MoveIt 2 Jazzy response adapter that times OMPL paths with vegam: time-optimal, jerk-limited joint trajectories.">
+<meta name="description" content="Install vegam_moveit, a MoveIt 2 planning response adapter that times OMPL paths with vegam: time-optimal, jerk-limited joint trajectories.">
 <link rel="canonical" href="https://moveit.vegam.fyi/">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#131416" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="vegam">
 <meta property="og:title" content="vegam_moveit">
-<meta property="og:description" content="Jerk-limited, time-optimal joint trajectories for MoveIt 2 Jazzy.">
+<meta property="og:description" content="Jerk-limited, time-optimal joint trajectories for MoveIt 2.">
 <meta property="og:url" content="https://moveit.vegam.fyi/">
 <meta property="og:image" content="https://moveit.vegam.fyi/media/demo-poster.jpg">
 <meta property="og:image:width" content="1280">
@@ -23,7 +23,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
   "name": "vegam_moveit",
-  "description": "MoveIt 2 Jazzy response adapter that times OMPL paths with vegam: time-optimal, jerk-limited joint trajectories.",
+  "description": "MoveIt 2 planning response adapter that times OMPL paths with vegam: time-optimal, jerk-limited joint trajectories.",
   "url": "https://moveit.vegam.fyi/",
   "codeRepository": "https://github.com/hashb/vegam_moveit",
   "programmingLanguage": "C++",
@@ -73,7 +73,7 @@
   <section class="hero">
     <h1>Jerk-limited, time-optimal trajectories for MoveIt&nbsp;2</h1>
     <p class="lede">
-      <code>vegam_moveit</code> is a ROS&nbsp;2 Jazzy planning response adapter. It takes the
+      <code>vegam_moveit</code> is a MoveIt&nbsp;2 planning response adapter. It takes the
       joint path from a planner such as OMPL, rounds its corners and times it with
       <a href="https://vegam.fyi/">vegam</a>, returning positions, velocities and
       accelerations at your controller period.
@@ -87,7 +87,7 @@
     <video src="media/demo.mp4" poster="media/demo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
            aria-label="RViz recording: a Panda arm swings around an orange pillar, then moves to two random goals, along OMPL paths timed by vegam_moveit"></video>
     <figcaption>
-      RViz recording of the Panda arm in MoveIt&nbsp;2 Jazzy. OMPL (RRTConnect) plans around
+      RViz recording of the Panda arm in MoveIt&nbsp;2. OMPL (RRTConnect) plans around
       the pillar and then to two random collision-free goals. <code>vegam_moveit</code> times
       each path with every joint's jerk limited to 50&nbsp;rad/s³, and mock
       <code>ros2_control</code> hardware executes it at full velocity and acceleration scaling.
@@ -100,7 +100,7 @@
   <section id="install">
     <h2>Install</h2>
     <p>
-      You need Ubuntu 24.04 with ROS&nbsp;2 Jazzy, MoveIt&nbsp;2, <code>colcon</code> and
+      You need ROS&nbsp;2 with MoveIt&nbsp;2 (Jazzy or newer), <code>colcon</code> and
       <code>rosdep</code>. <code>vegam_moveit</code> builds against the vegam C++ library
       (ROS package <code>vegam</code>), which is not in rosdistro yet, so you build both.
     </p>
@@ -109,8 +109,8 @@
     <p class="muted">
       Clone both packages into one colcon workspace (<code>vegam</code> is not in rosdistro yet):
     </p>
-    <pre><code># 1. Source ROS 2 Jazzy and create a workspace
-source /opt/ros/jazzy/setup.bash
+    <pre><code># 1. Source ROS 2 and create a workspace
+source /opt/ros/jazzy/setup.bash   # replace jazzy with your ROS 2 distro
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
 
 # 2. Clone vegam and vegam_moveit
@@ -219,8 +219,8 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
     <h2>Run the demo</h2>
     <p>
       The recording comes from <a href="https://github.com/hashb/vegam_moveit/tree/main/demo"><code>demo/</code></a>.
-      It needs only Docker and runs on Apple Silicon or x86_64. The image installs MoveIt&nbsp;2
-      Jazzy, builds vegam and <code>vegam_moveit</code>, starts the Panda <code>move_group</code>,
+      It needs only Docker and runs on Apple Silicon or x86_64. The image installs ROS&nbsp;2 and
+      MoveIt&nbsp;2, builds vegam and <code>vegam_moveit</code>, starts the Panda <code>move_group</code>,
       mock <code>ros2_control</code> and RViz on a virtual display, then plans and executes
       moves around a pillar and to two random collision-free goals while <code>ffmpeg</code> records the screen.
     </p>

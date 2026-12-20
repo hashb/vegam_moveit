@@ -7,7 +7,7 @@
 
 Install guide and an RViz demo: **[moveit.vegam.fyi](https://moveit.vegam.fyi)**
 
-MoveIt 2 (ROS 2 Jazzy) response adapter and C++ library for joint trajectory
+MoveIt 2 (ROS 2) planning response adapter and C++ library for joint trajectory
 time parameterization with [vegam](https://github.com/hashb/vegam) ([docs.vegam.fyi](https://docs.vegam.fyi/)).
 
 `vegam_moveit/AddVegamTimeParameterization` drops into a MoveIt planning
@@ -22,7 +22,7 @@ planning rather than silently ignoring configured bounds.
 
 ## Prerequisites
 
-- **To use with MoveIt 2:** Ubuntu 24.04 with ROS 2 Jazzy, MoveIt 2, `colcon`,
+- **To use with MoveIt 2:** ROS 2 with MoveIt 2 (Jazzy or newer), `colcon`,
   and `rosdep`.
 - **To just try the RViz demo:** only Docker (Apple Silicon or x86_64).
 
@@ -32,8 +32,8 @@ Because `vegam` is not in rosdistro yet, clone both repositories into one
 colcon workspace:
 
 ```bash
-# 1. Source ROS 2 Jazzy and create a workspace
-source /opt/ros/jazzy/setup.bash
+# 1. Source ROS 2 and create a workspace
+source /opt/ros/jazzy/setup.bash   # replace jazzy with your ROS 2 distro
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
 
 # 2. Clone vegam (v0.0.2) and vegam_moveit

@@ -1,7 +1,7 @@
 # RViz demo recording
 
 Records the video on [moveit.vegam.fyi](https://moveit.vegam.fyi): the Panda arm
-in MoveIt 2 Jazzy, OMPL (RRTConnect) planning around a pillar and then to two
+in MoveIt 2, OMPL (RRTConnect) planning around a pillar and then to two
 random collision-free goals, `vegam_moveit` timing each path with every joint's
 jerk limited to 50 rad/s³ (`DEMO_MAX_JERK`), and mock `ros2_control` hardware
 executing it. RViz runs on Xvfb with Mesa software rendering, so only Docker is
@@ -19,7 +19,7 @@ version or local checkout, pass `VEGAM_REF=main ./demo/record.sh`,
 
 | File | Role |
 | --- | --- |
-| `Dockerfile` | ROS 2 Jazzy + MoveIt + RViz + Xvfb/ffmpeg; builds vegam and `vegam_moveit` |
+| `Dockerfile` | ROS 2 (Jazzy) + MoveIt 2 + RViz + Xvfb/ffmpeg; builds vegam and `vegam_moveit` |
 | `demo.launch.py` | Panda `move_group`, RViz, mock `ros2_control`; OMPL response adapters set to vegam |
 | `plan_demo.py` | Adds the pillar, plans and executes the moves (random goals use `DEMO_SEED`), saves the trajectories |
 | `run_demo.sh` | Container entry point: Xvfb, launch, screen recording |
