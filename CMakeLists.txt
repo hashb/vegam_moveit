@@ -14,8 +14,8 @@ target_include_directories(vegam_moveit PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(vegam_moveit
   PUBLIC moveit_core::moveit_planning_interface moveit_core::moveit_planning_scene
-         moveit_core::moveit_robot_trajectory
-  PRIVATE vegam::vegam)
+         moveit_core::moveit_robot_trajectory moveit_core::moveit_trajectory_processing
+  PRIVATE vegam::vegam rclcpp::rclcpp)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(vegam_moveit PRIVATE -Wall -Wextra)
 endif()
