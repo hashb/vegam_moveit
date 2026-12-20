@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>vegam_moveit_comparison</name>
+  <version>0.1.0</version>
+  <description>Reproducible MoveIt 2 benchmark comparing TOTG, TOTG+Ruckig, and vegam_moveit.</description>
+  <maintainer email="chenna@outlook.com">Chenna Kautilya</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>eigen</depend>
+  <depend>geometric_shapes</depend>
+  <depend>moveit_core</depend>
+  <depend>moveit_planners_ompl</depend>
+  <depend>moveit_ros_planning</depend>
+  <depend>rclcpp</depend>
+  <depend>vegam_moveit</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
