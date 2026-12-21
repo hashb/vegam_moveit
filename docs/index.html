@@ -117,7 +117,7 @@ source /opt/ros/jazzy/setup.bash   # replace jazzy with your ROS 2 distro
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
 
 # 2. Clone vegam and vegam_moveit
-git clone --branch v0.0.3 https://github.com/hashb/vegam.git src/vegam
+git clone --branch v0.0.4 https://github.com/hashb/vegam.git src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
 # 3. Install dependencies, build, and verify
@@ -139,7 +139,7 @@ cd vegam_moveit
 sudo apt install ./debs/ros-jazzy-vegam_*.deb ./debs/ros-jazzy-vegam-moveit_*.deb
 source /opt/ros/jazzy/setup.bash</code></pre>
     <p class="muted">
-      The script fetches <code>vegam</code> <code>v0.0.3</code> automatically (override with
+      The script fetches <code>vegam</code> <code>v0.0.4</code> automatically (override with
       <code>VEGAM_REF</code> or a local <code>VEGAM_SRC</code>), adds a local rosdep rule so
       the <code>vegam</code> key resolves to <code>ros-jazzy-vegam</code>, builds both
       <code>.deb</code> packages, and needs <code>sudo</code> for apt and rosdep.
@@ -231,7 +231,7 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'</code></pre>
 cd vegam_moveit
 ./demo/record.sh   # writes docs/media/demo.mp4</code></pre>
     <p class="muted">
-      Fetches <code>vegam</code> <code>v0.0.3</code> automatically. Set <code>VEGAM_SRC</code>
+      Fetches <code>vegam</code> <code>v0.0.4</code> automatically. Set <code>VEGAM_SRC</code>
       (local checkout) or <code>VEGAM_REF</code> (tag/branch) to record against a different version.
     </p>
   </section>
@@ -239,7 +239,7 @@ cd vegam_moveit
 
 <footer>
   <a class="brand" href="https://vegam.fyi/" aria-label="vegam home"><span class="vegam-logo" role="img" aria-label="vegam"></span></a>
-  <span>vegam_moveit · MIT</span>
+  <span>© 2026 <a href="https://chenna.me">Chenna Kautilya</a> · vegam_moveit · MIT</span>
   <a href="https://github.com/hashb/vegam_moveit">GitHub</a>
   <a href="https://github.com/hashb/vegam_moveit/issues">Issues</a>
   <a href="https://demos.vegam.fyi/">Demos</a>

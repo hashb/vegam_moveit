@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the MoveIt 2 TOTG vs vegam comparison benchmark inside Docker.
 # Usage:
-#   ./comparison/run.sh                      # fetches vegam v0.0.3 from GitHub
+#   ./comparison/run.sh                      # fetches vegam v0.0.4 from GitHub
 #   VEGAM_REF=main ./comparison/run.sh       # use a different tag or branch
 #   VEGAM_SRC=../vegam ./comparison/run.sh   # use a local checkout of vegam
 #   OMPL_SEED=42 ./comparison/run.sh         # override OMPL RNG seed
@@ -10,7 +10,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 VEGAM_REPO=${VEGAM_REPO:-https://github.com/hashb/vegam.git}
-VEGAM_REF=${VEGAM_REF:-v0.0.3}
+VEGAM_REF=${VEGAM_REF:-v0.0.4}
 VEGAM_SRC=${1:-${VEGAM_SRC:-}}
 OUT=${2:-${OUT_DIR:-$REPO/comparison/results}}
 CTX=$(mktemp -d)

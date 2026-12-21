@@ -39,8 +39,8 @@ colcon workspace:
 source /opt/ros/jazzy/setup.bash   # replace jazzy with your ROS 2 distro
 mkdir -p ~/vegam_ws/src && cd ~/vegam_ws
 
-# 2. Clone vegam (v0.0.3) and vegam_moveit
-git clone --branch v0.0.3 https://github.com/hashb/vegam.git src/vegam
+# 2. Clone vegam (v0.0.4) and vegam_moveit
+git clone --branch v0.0.4 https://github.com/hashb/vegam.git src/vegam
 git clone https://github.com/hashb/vegam_moveit.git src/vegam_moveit
 
 # 3. Install dependencies, build, and verify
@@ -55,7 +55,7 @@ ros2 pkg prefix vegam_moveit
 
 On Ubuntu 24.04, [`scripts/build_debs.sh`](scripts/build_debs.sh) builds
 `ros-jazzy-vegam` and `ros-jazzy-vegam-moveit` with bloom. It fetches `vegam`
-`v0.0.3` from GitHub automatically (override with `VEGAM_REF` or a local
+`v0.0.4` from GitHub automatically (override with `VEGAM_REF` or a local
 `VEGAM_SRC`):
 
 ```bash
@@ -140,7 +140,7 @@ Calling PlanningResponseAdapter 'Vegam time parameterization'
 ```bash
 git clone https://github.com/hashb/vegam_moveit.git
 cd vegam_moveit
-./demo/record.sh   # fetches vegam v0.0.3 and writes docs/media/demo.mp4
+./demo/record.sh   # fetches vegam v0.0.4 and writes docs/media/demo.mp4
 ```
 
 See [demo/README.md](demo/README.md) for options (`VEGAM_REF`, `VEGAM_SRC`,
