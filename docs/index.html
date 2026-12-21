@@ -16,7 +16,7 @@
 <meta property="og:image" content="https://moveit.vegam.fyi/media/demo-poster.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="720">
-<meta property="og:image:alt" content="RViz view of a Panda arm moving around an orange pillar along a trajectory timed by vegam_moveit">
+<meta property="og:image:alt" content="RViz view of a Panda arm following a densely sampled end-effector path around an orange pillar beside live-synced position, velocity, acceleration and jerk plots">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
@@ -87,14 +87,15 @@
     <p class="license"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 21.3a10 10 0 1 1 7.6 0l-2.5-6.2a3.35 3.35 0 1 0-2.6 0Z"/></svg> Open source <span>·</span> MIT</p>
     <figure class="video">
     <video src="media/demo.mp4" poster="media/demo-poster.jpg" autoplay muted loop playsinline controls preload="metadata"
-           aria-label="RViz recording: a Panda arm swings around an orange pillar, then moves to two random goals, along OMPL paths timed by vegam_moveit"></video>
+           aria-label="RViz recording: a Panda arm follows a densely sampled end-effector path around an orange pillar and to two random goals, alongside live-synced position, velocity, acceleration and jerk plots"></video>
     <figcaption>
       RViz recording of the Panda arm in MoveIt&nbsp;2. OMPL (RRTConnect) plans around
       the pillar and then to two random collision-free goals. <code>vegam_moveit</code> times
       each path with every joint's jerk limited to 50&nbsp;rad/s³, and mock
       <code>ros2_control</code> hardware executes it at full velocity and acceleration scaling.
-      The blue ghosts are the timed trajectory. Recorded headless in Docker on Apple Silicon;
-      see <a href="#demo">Run the demo</a>.
+      The cyan curve is the densely sampled FK end-effector path, synced with live joint
+      position, velocity, acceleration and jerk profiles on the right. Recorded headless in
+      Docker on Apple Silicon; see <a href="#demo">Run the demo</a>.
     </figcaption>
     </figure>
   </section>

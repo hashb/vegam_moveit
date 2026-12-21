@@ -8,6 +8,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import ExecuteProcess
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
@@ -48,9 +49,7 @@ def generate_launch_description():
 
     panda_share = get_package_share_directory("moveit_resources_panda_moveit_config")
     rviz_config = os.environ.get("DEMO_RVIZ_CONFIG", "/demo/demo.rviz")
-
-    return LaunchDescription(
-        [
+    nodes = [
             Node(
                 package="moveit_ros_move_group",
                 executable="move_group",
@@ -100,4 +99,11 @@ def generate_launch_description():
                 )
             ],
         ]
-    )
+    if os.environ.get("DEMO_PLOT", "1") != "0":
+        nodes.append(
+            ExecuteProcess(
+                cmd=["python3", os.path.join(os.path.dirname(__file__), "plot_panel.py")],
+                output="screen",
+            )
+        )
+    return LaunchDescription(nodes)
