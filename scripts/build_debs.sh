@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build ros-jazzy-vegam and ros-jazzy-vegam-moveit .debs locally on Ubuntu 24.04 (noble).
 # Usage:
-#   ./scripts/build_debs.sh                             # fetches vegam v0.0.2, outputs to ./debs
+#   ./scripts/build_debs.sh                             # fetches vegam v0.0.3, outputs to ./debs
 #   ./scripts/build_debs.sh ./my-debs                   # custom output directory
 #   VEGAM_REF=main ./scripts/build_debs.sh              # use a different vegam tag or branch
 #   VEGAM_SRC=../vegam ./scripts/build_debs.sh          # use a local checkout of vegam
@@ -10,7 +10,7 @@
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 VEGAM_REPO=${VEGAM_REPO:-https://github.com/hashb/vegam.git}
-VEGAM_REF=${VEGAM_REF:-v0.0.2}
+VEGAM_REF=${VEGAM_REF:-v0.0.3}
 VEGAM_SRC=${VEGAM_SRC:-}
 MOVEIT_SRC=$REPO
 OUT=$PWD/debs

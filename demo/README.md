@@ -11,7 +11,7 @@ needed (Apple Silicon or x86_64).
 ./demo/record.sh
 ```
 
-The script fetches [vegam](https://github.com/hashb/vegam) (`v0.0.2`) from
+The script fetches [vegam](https://github.com/hashb/vegam) (`v0.0.3`) from
 GitHub automatically and writes `docs/media/demo.mp4`, `demo-poster.jpg` and
 `trajectories.json` (used by the page's velocity chart). To test a different
 version or local checkout, pass `VEGAM_REF=main ./demo/record.sh`,

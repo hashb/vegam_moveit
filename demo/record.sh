@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Record the RViz demo in Docker and write it into the Pages site (docs/media).
 # Usage:
-#   ./demo/record.sh                         # fetches vegam v0.0.2 from GitHub
+#   ./demo/record.sh                         # fetches vegam v0.0.3 from GitHub
 #   VEGAM_REF=main ./demo/record.sh          # use a different tag or branch
 #   VEGAM_SRC=../vegam ./demo/record.sh      # use a local checkout of vegam
 #   ./demo/record.sh [local_vegam_dir] [out_dir]
@@ -9,7 +9,7 @@
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 VEGAM_REPO=${VEGAM_REPO:-https://github.com/hashb/vegam.git}
-VEGAM_REF=${VEGAM_REF:-v0.0.2}
+VEGAM_REF=${VEGAM_REF:-v0.0.3}
 VEGAM_SRC=${1:-${VEGAM_SRC:-}}
 OUT=${2:-${OUT_DIR:-$REPO/docs/media}}
 CTX=$(mktemp -d)
