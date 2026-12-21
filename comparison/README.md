@@ -1,6 +1,6 @@
 # MoveIt 2 TOTG vs `vegam` Comparison
 
-Reproducible Docker benchmark and layered engineering proposal comparing MoveIt 2's default **TOTG**, **TOTG + Ruckig**, and [**`vegam`**](https://github.com/hashb/vegam) (`TOPPRA` and `TOPPRA3`) across **both** MoveIt 2's default tolerance (`0.1 rad`) and a tight precision budget (`0.01 rad`) on official MoveIt 2 Panda examples (ROS 2 Jazzy, `vegam v0.0.3`; published results generated with MoveIt `2.12.4`).
+Reproducible Docker benchmark and layered engineering proposal comparing MoveIt 2's default **TOTG**, **TOTG + Ruckig**, and [**`vegam`**](https://github.com/hashb/vegam) (`TOPPRA` and `TOPPRA3`) across **both** MoveIt 2's default tolerance (`0.1 rad`) and a tight precision budget (`0.01 rad`) on official MoveIt 2 Panda examples (ROS 2 Jazzy, `vegam v0.0.4`; published results generated with MoveIt `2.12.4`).
 
 Read the full 5-layer proposal (executive summary, issue audit, benchmark deep dive, and the staged adoption roadmap) in **[`MOVEIT2_PROPOSAL.md`](MOVEIT2_PROPOSAL.md)**.
 
@@ -10,11 +10,11 @@ Read the full 5-layer proposal (executive summary, issue audit, benchmark deep d
 
 | Scenario | TOTG (`tol=0.1, dt=0.004`) | TOTG + Ruckig (default adapter) | `vegam TOPPRA3` (`tol=0.1, col=0.05`) | `vegam TOPPRA3` (`tol=0.1, smooth=0.05`) |
 |---|---|---|---|---|
-| **Plan 6: OMPL (1.0×)** | `1.729 s` · **110.9%** FD acc · **354%** jerk | `1.756 s` · **110.9%** FD acc · **354%** jerk | **`1.744 s` · 99.7% acc · 85% jerk** | **`1.744 s` · 99.7% acc · 85% jerk** |
-| **Plan 6: OMPL (0.5×)** | `2.483 s` · **112.0%** FD acc · 88% jerk | `2.484 s` · **2225.0%** FD acc · **1809%** jerk | **`2.500 s` · 99.9% acc · 36% jerk** | **`2.500 s` · 99.9% acc · 36% jerk** |
-| **Plan 4: Cartesian Triangle** | `2.318 s` · **119.2%** FD acc · **438%** jerk | `2.362 s` · **119.2%** FD acc · **438%** jerk | **`1.976 s` · 99.7% acc · 96% jerk** | **`1.672 s` · 99.7% acc · 99% jerk** |
-| **OMPL Pillar (36 wps)** | `2.980 s` · **118.9%** FD acc · **484%** jerk | `3.022 s` · **1462.5%** acc · **3682%** jerk | **`2.896 s` · 99.9% acc · 90% jerk** | **`2.880 s` · 99.8% acc · 99% jerk** |
-| **180° Reversal (cf. `#2600`)** | **FAIL** (`computeTimeStamps` returns false) | **FAIL** | **`1.324 s` · 99.9% acc · 99% jerk** | **`1.324 s` · 99.3% acc · 99% jerk** |
+| **Plan 6: OMPL (1.0×)** | `1.730 s` · **114.1%** FD acc · **354%** jerk | `1.758 s` · **114.1%** FD acc · **354%** jerk | **`1.744 s` · 99.9% acc · 85% jerk** | **`1.744 s` · 99.9% acc · 85% jerk** |
+| **Plan 6: OMPL (0.5×)** | `2.486 s` · **123.1%** FD acc · 88% jerk | `2.499 s` · **123.1%** FD acc · 88% jerk | **`2.504 s` · 99.9% acc · 36% jerk** | **`2.504 s` · 99.9% acc · 36% jerk** |
+| **Plan 4: Cartesian Triangle** | `2.318 s` · **119.2%** FD acc · **438%** jerk | `2.362 s` · **119.2%** FD acc · **438%** jerk | **`1.976 s` · 99.8% acc · 95% jerk** | **`1.672 s` · 99.8% acc · 99% jerk** |
+| **OMPL Pillar (34 wps)** | `3.457 s` · **114.3%** FD acc · **566%** jerk | `3.503 s` · **2391.8%** FD acc · **6381%** jerk | **`3.072 s` · 99.8% acc · 91% jerk** | **`3.024 s` · 99.7% acc · 93% jerk** |
+| **180° Reversal (cf. `#2600`)** | **FAIL** (`computeTimeStamps` returns false) | **FAIL** | **`1.324 s` · 99.8% acc · 99% jerk** | **`1.324 s` · 99.8% acc · 99% jerk** |
 
 Full 15-method × 5-scenario tables (including the tight `0.01 rad` tier) and plots are in [`results/summary.md`](results/summary.md):
 - [`results/summary_comparison.png`](results/summary_comparison.png) (`0.1 rad` apples-to-apples overview with `0.1 rad tol` line)
@@ -32,7 +32,7 @@ Only Docker (Apple Silicon or x86_64) and `git` are required:
 ./comparison/run.sh
 ```
 
-The script fetches `vegam v0.0.3` from GitHub, builds `vegam`, `vegam_moveit`, and `vegam_moveit_comparison` inside `ros:jazzy`, executes all 15 methods × 5 scenarios offline (`--network none`), and regenerates everything under `comparison/results/`.
+The script fetches `vegam v0.0.4` from GitHub, builds `vegam`, `vegam_moveit`, and `vegam_moveit_comparison` inside `ros:jazzy`, executes all 15 methods × 5 scenarios offline (`--network none`), and regenerates everything under `comparison/results/`.
 
 ### Optional overrides
 

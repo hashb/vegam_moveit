@@ -14,11 +14,11 @@ MoveIt 2 ships one built-in time parameterizer: Kunz & Stilman's 2012 **TOTG**. 
 
 | Scenario | TOTG (`tol=0.1, dt=0.004`) | TOTG + Ruckig (default adapter) | `vegam TOPPRA3` (`tol=0.1, col=0.05`) | `vegam TOPPRA3` (`tol=0.1, smooth=0.05`) |
 |---|---|---|---|---|
-| **Plan 6: OMPL (1.0×)** | `1.729 s` · **110.9%** FD acc · **354%** jerk | `1.756 s` · **110.9%** FD acc · **354%** jerk | `1.744 s` · 99.7% acc · 85% jerk | `1.744 s` · 99.7% acc · 85% jerk |
-| **Plan 6: OMPL (0.5×)** | `2.483 s` · **112.0%** FD acc · 88% jerk | `2.484 s` · **2225.0%** FD acc · **1809%** jerk | `2.500 s` · 99.9% acc · 36% jerk | `2.500 s` · 99.9% acc · 36% jerk |
-| **Plan 4: Cartesian triangle** | `2.318 s` · **119.2%** FD acc · **438%** jerk | `2.362 s` · **119.2%** FD acc · **438%** jerk | **`1.976 s` (−15%)** · 99.7% acc · 96% jerk | **`1.672 s` (−28%)** · 99.7% acc · 99% jerk |
-| **OMPL pillar (36 wps)** | `2.980 s` · **118.9%** FD acc · **484%** jerk | `3.022 s` · **1462.5%** acc · **3682%** jerk | **`2.896 s` (−3%)** · 99.9% acc · 90% jerk | **`2.880 s` (−3%)** · 99.8% acc · 99% jerk |
-| **180° reversal (cf. `#2600`)** | **FAIL** | **FAIL** | `1.324 s` · 99.9% acc · 99% jerk | `1.324 s` · 99.3% acc · 99% jerk |
+| **Plan 6: OMPL (1.0×)** | `1.730 s` · **114.1%** FD acc · **354%** jerk | `1.758 s` · **114.1%** FD acc · **354%** jerk | `1.744 s` · 99.9% acc · 85% jerk | `1.744 s` · 99.9% acc · 85% jerk |
+| **Plan 6: OMPL (0.5×)** | `2.486 s` · **123.1%** FD acc · 88% jerk | `2.499 s` · **123.1%** FD acc · 88% jerk | `2.504 s` · 99.8% acc · 36% jerk | `2.504 s` · 99.8% acc · 36% jerk |
+| **Plan 4: Cartesian triangle** | `2.318 s` · **119.2%** FD acc · **438%** jerk | `2.362 s` · **119.2%** FD acc · **438%** jerk | **`1.976 s` (−15%)** · 99.8% acc · 95% jerk | **`1.672 s` (−28%)** · 99.8% acc · 99% jerk |
+| **OMPL pillar (34 wps)** | `3.457 s` · **114.3%** FD acc · **566%** jerk | `3.503 s` · **2391.8%** FD acc · **6381%** jerk | **`3.072 s` (−11%)** · 99.8% acc · 91% jerk | **`3.024 s` (−13%)** · 99.7% acc · 93% jerk |
+| **180° reversal (cf. `#2600`)** | **FAIL** | **FAIL** | `1.324 s` · 99.8% acc · 99% jerk | `1.324 s` · 99.8% acc · 99% jerk |
 
 Percentages are peaks relative to the scaled joint limits. "FD" means the value was recomputed by finite differences from the emitted velocities, not taken from what the parameterizer reports.
 
@@ -26,8 +26,8 @@ Percentages are peaks relative to the scaled joint limits. "FD" means the value 
 
 ### Bottom line
 - **Within limits on every emitted sample.** Every `vegam TOPPRA3` run stays at or below 100.0% reported / 99.9% FD of every velocity, acceleration and jerk limit. Start/end velocity and acceleration are zero to within `1e-11`, on a uniform `4.00 ms` grid.
-- **Duration: comparable or better.** On paths with corners, vegam is faster: Plan 4 is 15–28% faster and the pillar path 3% faster. On Plan 6, a straight-line path, it is 0.9% slower because it ramps jerk in and out. It is the only method that handles the 180° reversal. At the tight `0.01 rad` budget with the default `collinear_tolerance`, durations are within ±3% of TOTG.
-- **Much smoother.** RMS jerk is 1.4×–3.3× lower than TOTG in every scenario and tier (1.9×–3.3× at 1.0× scale) when `collinear_tolerance ≥ 0.005` (the default). The `col=1e-6` raw baseline on Plan 4 shows what happens without it: only 1.2× lower RMS jerk and 9% slower.
+- **Duration: comparable or better.** On paths with corners, vegam is faster: Plan 4 is 15–28% faster and the pillar path 11–13% faster. On Plan 6, a straight-line path, it is 0.8% slower because it ramps jerk in and out. It is the only method that handles the 180° reversal. At the tight `0.01 rad` budget with the default `collinear_tolerance`, durations are within −5.5% to +0.9% of TOTG.
+- **Much smoother.** RMS jerk is 1.5×–4.6× lower than TOTG in every scenario and tier (1.9×–4.6× at 1.0× scale) when `collinear_tolerance ≥ 0.005` (the default). The `col=1e-6` raw baseline on Plan 4 shows what happens without it: only 1.2× lower RMS jerk and 9.6% slower.
 - **Low-risk ask.** An opt-in plugin with no breaking changes, and a path to the default gated on real-robot evidence (Layer 5).
 - **Reproduce with one command** (Docker, offline run on `ros:jazzy`): `./comparison/run.sh`
 
@@ -41,7 +41,7 @@ MoveIt 2's own `time_parameterization_tutorial.rst` says two things: TOTG is the
    - It emits extreme accelerations when the backward and forward integration curves splice at almost the same point.
    - On Jazzy it returns nonzero endpoint velocities and accelerations, which breaks trajectory concatenation.
    - It rejects 180° reversals outright.
-2. **No native jerk limits, and a fragile Ruckig post-pass.** Real robots vibrate while decelerating. `AddRuckigTrajectorySmoothing` leaves interior jerk spikes in place and can produce uneven timesteps. In our benchmark it spikes to **1,462.5% acceleration** and **3,682% jerk** on a 36-waypoint OMPL path (and **2,225.0% FD acceleration** / **1,809% jerk** on the scaled Plan 6 run).
+2. **No native jerk limits, and a fragile Ruckig post-pass.** Real robots vibrate while decelerating. `AddRuckigTrajectorySmoothing` leaves interior jerk spikes in place and can produce uneven timesteps. In our benchmark it spikes to **2,391.8% FD acceleration** (**2,142.0%** reported) and **6,381% jerk** on a 34-waypoint OMPL path (**1,253.9% acceleration** / **3,606% jerk** at the tight `0.01 rad` tier).
 3. **A gap between the planned and the executable trajectory.** `ValidateSolution` never inspects velocity or acceleration. TOTG's default `0.1 s` sample spacing leaves `ros2_control` to fit splines between samples.
 4. **Implementation debt.** Known bugs include mimic-joint indexing, a temporal constant subtracted from a spatial path position, and prismatic joints given angular default limits.
 
@@ -106,7 +106,7 @@ TOTG plus a separate Ruckig post-pass handles geometry, timing and jerk in two d
 
 ### Methodology
 
-All 15 methods × 5 scenarios run in Docker on `ros:jazzy` with MoveIt `2.12.4` and `vegam v0.0.3`. The robot is the unmodified `moveit_resources_panda_moveit_config` model with its `joint_limits.yaml` (`panda_arm`, 7 joints, `max_jerk = 300 rad/s³`). Every method gets its own deep copy of the same raw geometric `RobotTrajectory`.
+All 15 methods × 5 scenarios run in Docker on `ros:jazzy` with MoveIt `2.12.4` and `vegam v0.0.4`. The robot is the unmodified `moveit_resources_panda_moveit_config` model with its `joint_limits.yaml` (`panda_arm`, 7 joints, `max_jerk = 300 rad/s³`). Every method gets its own deep copy of the same raw geometric `RobotTrajectory`.
 
 Two tolerance tiers keep the comparison fair:
 - **Tier 1, MoveIt default (`0.1 rad`):**
@@ -138,22 +138,22 @@ Source: `move_group_interface_tutorial.cpp` (Plan 6). OMPL simplified this path 
 
 | Scale | Method | Duration (s) | Pts | Solve (ms) | dt min/max (ms) | Start/End \|v\| | Start/End \|a\| | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s³) | RMS Jerk fd |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1.0× | TOTG (`tol=0.1, dt=0.1`) | 1.729 | 19 | 0.32 | 28.79/100.00 | 2.12e-03 / 2.17e-16 | 2.12 / 2.12 | 100.0% / 100.4% | 42.5 (14%) | 5.6 |
-| 1.0× | TOTG (`tol=0.1, dt=0.004`) | 1.729 | 434 | 0.57 | 0.79/4.00 | 2.12e-03 / 2.17e-16 | 2.12 / 2.12 | 100.0% / **110.9%** | **1061.6 (354%)** | 27.8 |
-| 1.0× | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 1.756 | 434 | 2.97 | 4.00/28.35 | 2.12e-03 / 2.17e-16 | 2.12 / 2.12 | 100.0% / **110.9%** | **1061.6 (354%)** | 27.5 |
-| 1.0× | vegam TOPPRA (`tol=0.1`) | 1.732 | 434 | 2.38 | 4.00/4.00 | 0.00 / 2.87e-15 | 2.12 / 2.12 | 99.6% / 99.6% | 1057.7 (353%) | 27.6 |
-| 1.0× | vegam TOPPRA3 (`tol=0.1`) | 1.744 | 437 | 2.52 | 4.00/4.00 | 0.00 / 1.26e-18 | 0.00 / 7.10e-14 | 99.7% / 99.7% | **255.4 (85%)** | **14.3** |
-| 0.5× | TOTG (`tol=0.1, dt=0.004`) | 2.483 | 622 | 0.92 | 3.18/4.00 | 1.06e-03 / 1.27e-16 | 1.06 / 1.06 | 100.0% / **112.0%** | 265.4 (88%) | 7.1 |
-| 0.5× | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 2.484 | 622 | 4.44 | 3.24/4.40 | 1.06e-03 / 1.27e-16 | 1.06 / 1.06 | **2145.2% / 2225.0%** | **5428.0 (1809%)** | 167.5 |
-| 0.5× | vegam TOPPRA3 (`tol=0.1`) | 2.500 | 626 | 3.23 | 4.00/4.00 | 0.00 / 0.00 | 0.00 / 0.00 | 100.0% / 99.9% | **106.8 (36%)** | **4.9** |
+| 1.0× | TOTG (`tol=0.1, dt=0.1`) | 1.730 | 19 | 0.30 | 30.39/100.00 | 2.12e-03 / 1.85e-16 | 2.12 / 2.12 | 100.0% / 100.6% | 42.5 (14%) | 5.5 |
+| 1.0× | TOTG (`tol=0.1, dt=0.004`) | 1.730 | 434 | 0.54 | 2.39/4.00 | 2.12e-03 / 1.85e-16 | 2.12 / 2.12 | 100.0% / **114.1%** | **1061.7 (354%)** | 27.7 |
+| 1.0× | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 1.758 | 434 | 2.95 | 4.00/30.06 | 2.12e-03 / 1.85e-16 | 2.12 / 2.12 | 100.0% / **114.1%** | **1061.7 (354%)** | 27.5 |
+| 1.0× | vegam TOPPRA (`tol=0.1`) | 1.732 | 434 | 2.30 | 4.00/4.00 | 0.00 / 1.20e-15 | 2.12 / 2.12 | 99.8% / 99.8% | 1059.7 (353%) | 27.7 |
+| 1.0× | vegam TOPPRA3 (`tol=0.1`) | 1.744 | 437 | 2.49 | 4.00/4.00 | 0.00 / 0.00 | 0.00 / 0.00 | 99.9% / 99.9% | **256.0 (85%)** | **14.3** |
+| 0.5× | TOTG (`tol=0.1, dt=0.004`) | 2.486 | 623 | 0.86 | 1.90/4.00 | 1.06e-03 / 1.43e-16 | 1.06 / 1.06 | 100.0% / **123.1%** | 265.4 (88%) | 7.1 |
+| 0.5× | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 2.499 | 623 | 4.39 | 4.00/14.73 | 1.06e-03 / 1.43e-16 | 1.06 / 1.06 | 100.0% / **123.1%** | 265.4 (88%) | 7.1 |
+| 0.5× | vegam TOPPRA3 (`tol=0.1`) | 2.504 | 627 | 3.25 | 4.00/4.00 | 0.00 / 0.00 | 0.00 / 0.00 | 99.9% / 99.8% | **106.5 (36%)** | **4.8** |
 
 Even on a straight joint-space path, TOTG shows four defects:
-- Its velocity profile has kinks: finite-difference acceleration reaches 110.9–112.0% while it reports 100.0%.
+- Its velocity profile has kinks: finite-difference acceleration reaches 114.1–123.1% while it reports 100.0%.
 - Start velocity and endpoint accelerations are nonzero (`#3014`).
 - Peak jerk at 1.0× is 354% of the limit.
-- Adding Ruckig leaves the interior spike in place and stretches the last step to `28.35 ms` (at 0.5× it blows up to `2225.0%` FD acceleration and `1809%` jerk).
+- Adding Ruckig leaves the interior spike in place and stretches the last step to `30.06 ms` (at 0.5×, `14.73 ms`).
 
-vegam TOPPRA3 is 0.9% slower here, the cost of ramping jerk in and out, with about half the RMS jerk.
+vegam TOPPRA3 is 0.8% slower here, the cost of ramping jerk in and out, with about half the RMS jerk.
 
 ![MoveIt 2 Tutorial Plan 6 Profiles](results/plan6_ompl_profiles.png)
 
@@ -163,20 +163,20 @@ Source: `move_group_interface_tutorial.cpp` (Plan 4) with `eef_step = 0.01 m`. R
 
 | Tier | Method | Duration (s) | Solve (ms) | dt min/max (ms) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s³) | RMS Jerk fd | Joint Dev (rad) | EEF Dev (mm) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.1 | TOTG (`tol=0.1, dt=0.1`) | 2.318 | 2.15 | 17.88/100.00 | 100.2% / 100.9% | 68.1 (23%) | 13.9 | 0.0020 | 1.07 |
-| 0.1 | TOTG (`tol=0.1, dt=0.004`) | 2.318 | 2.69 | 1.88/4.00 | 100.4% / **119.2%** | **1313.2 (438%)** | 72.3 | 0.0020 | 1.34 |
-| 0.1 | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 2.362 | 5.42 | 4.00/46.08 | 100.4% / **119.2%** | **1313.2 (438%)** | 71.7 | 0.0020 | 1.34 |
-| 0.1 | vegam TOPPRA (`tol=0.1, col=0.05`) | 1.964 | 3.85 | 4.00/4.00 | 99.6% / 99.6% | 2086.9 (696%) | 65.0 | 0.0516 | 25.98 |
-| 0.1 | vegam TOPPRA3 (`tol=0.1, col=0.05`) | **1.976** | 4.53 | 4.00/4.00 | 99.7% / 99.7% | **288.8 (96%)** | **28.4** | 0.0516 | 26.13 |
-| 0.1 | vegam TOPPRA3 (`tol=0.1, smooth=0.05`) | **1.672** | 14.35 | 4.00/4.00 | 99.7% / 99.7% | **297.5 (99%)** | **31.4** | 0.0954 | 44.46 |
-| 0.01 | TOTG (`tol=0.01, dt=0.004`) | 2.318 | 2.69 | 1.88/4.00 | 100.4% / **119.2%** | **1313.2 (438%)** | 72.3 | 0.0020 | 1.34 |
-| 0.01 | TOTG (`tol=0.01, dt=0.004`) + Ruckig | 2.362 | 5.35 | 4.00/46.08 | 100.4% / **119.2%** | **1313.2 (438%)** | 71.7 | 0.0020 | 1.34 |
-| 0.01 | vegam TOPPRA (`tol=0.01, col=1e-6`) | 2.364 | 5.38 | 4.00/4.00 | 100.0% / 100.0% | 1487.0 (496%) | 142.5 | 0.0014 | 0.76 |
-| 0.01 | vegam TOPPRA3 (`tol=0.01, col=1e-6`) | 2.528 | 20.14 | 4.00/4.00 | 99.6% / 99.6% | 297.1 (99%) | 61.9 | 0.0013 | 0.77 |
-| 0.01 | vegam TOPPRA (`tol=0.01, col=0.005`) | 2.248 | 4.02 | 4.00/4.00 | 100.0% / 100.0% | 1519.6 (507%) | 77.3 | 0.0083 | 4.39 |
-| 0.01 | vegam TOPPRA3 (`tol=0.01, col=0.005`) | **2.252** | **8.55** | 4.00/4.00 | 99.9% / 99.9% | **298.3 (99%)** | **32.4** | 0.0081 | 4.39 |
-| 0.01 | vegam TOPPRA (`tol=0.01, smooth=0.005`) | 2.196 | 13.57 | 4.00/4.00 | 99.7% / 99.7% | 991.7 (331%) | 48.2 | 0.0094 | 5.88 |
-| 0.01 | vegam TOPPRA3 (`tol=0.01, smooth=0.005`) | 2.332 | 29.71 | 4.00/4.00 | 99.8% / 99.7% | **297.5 (99%)** | 37.4 | 0.0092 | 5.65 |
+| 0.1 | TOTG (`tol=0.1, dt=0.1`) | 2.318 | 2.10 | 17.88/100.00 | 100.2% / 100.9% | 68.1 (23%) | 13.9 | 0.0020 | 1.07 |
+| 0.1 | TOTG (`tol=0.1, dt=0.004`) | 2.318 | 2.47 | 1.88/4.00 | 100.4% / **119.2%** | **1313.2 (438%)** | 72.3 | 0.0020 | 1.34 |
+| 0.1 | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 2.362 | 5.18 | 4.00/46.08 | 100.4% / **119.2%** | **1313.2 (438%)** | 71.7 | 0.0020 | 1.34 |
+| 0.1 | vegam TOPPRA (`tol=0.1, col=0.05`) | 1.964 | 3.88 | 4.00/4.00 | 99.6% / 99.6% | 2128.9 (710%) | 66.9 | 0.0516 | 25.99 |
+| 0.1 | vegam TOPPRA3 (`tol=0.1, col=0.05`) | **1.976** | 3.98 | 4.00/4.00 | 99.8% / 99.8% | **285.5 (95%)** | **27.3** | 0.0518 | 26.09 |
+| 0.1 | vegam TOPPRA3 (`tol=0.1, smooth=0.05`) | **1.672** | 9.36 | 4.00/4.00 | 99.8% / 99.8% | **297.6 (99%)** | **30.4** | 0.0955 | 44.43 |
+| 0.01 | TOTG (`tol=0.01, dt=0.004`) | 2.318 | 2.50 | 1.88/4.00 | 100.4% / **119.2%** | **1313.2 (438%)** | 72.3 | 0.0020 | 1.34 |
+| 0.01 | TOTG (`tol=0.01, dt=0.004`) + Ruckig | 2.362 | 5.27 | 4.00/46.08 | 100.4% / **119.2%** | **1313.2 (438%)** | 71.7 | 0.0020 | 1.34 |
+| 0.01 | vegam TOPPRA (`tol=0.01, col=1e-6`) | 2.376 | 5.65 | 4.00/4.00 | 99.8% / 99.8% | 742.1 (247%) | 95.2 | 0.0014 | 0.75 |
+| 0.01 | vegam TOPPRA3 (`tol=0.01, col=1e-6`) | 2.540 | 19.84 | 4.00/4.00 | 99.6% / 99.6% | 297.2 (99%) | 58.7 | 0.0013 | 0.77 |
+| 0.01 | vegam TOPPRA (`tol=0.01, col=0.005`) | 2.252 | 4.11 | 4.00/4.00 | 99.7% / 99.7% | 1929.4 (643%) | 81.1 | 0.0081 | 4.52 |
+| 0.01 | vegam TOPPRA3 (`tol=0.01, col=0.005`) | **2.260** | **4.95** | 4.00/4.00 | 99.6% / 99.6% | **296.9 (99%)** | **30.2** | 0.0082 | 4.50 |
+| 0.01 | vegam TOPPRA (`tol=0.01, smooth=0.005`) | 2.200 | 13.58 | 4.00/4.00 | 99.8% / 99.8% | 1343.7 (448%) | 51.4 | 0.0092 | 5.67 |
+| 0.01 | vegam TOPPRA3 (`tol=0.01, smooth=0.005`) | 2.340 | 25.72 | 4.00/4.00 | 99.9% / 99.9% | **298.3 (99%)** | 36.6 | 0.0091 | 5.69 |
 
 ![Plan 4 Cartesian Triangle — Comparing Both Tolerance Tiers](results/plan4_cartesian_profiles.png)
 
@@ -185,8 +185,8 @@ Source: `move_group_interface_tutorial.cpp` (Plan 4) with `eef_step = 0.01 m`. R
 `computeCartesianPath` samples each straight Cartesian leg as a joint-space arc. Waypoints are about `0.033 rad` apart and bend `1.4°–1.9°` at each one.
 
 - **No collapsing (`col=1e-6`).** `blendedWaypoints` keeps all of those tiny corners and inserts back-to-back C² blends (92 segments), each forcing q″(s) = 0 at both ends. The result is a **~60 Hz curvature washboard**.
-- **`col=0.005`.** Collapsing the tiny bends reduces this to 14 segments. TOPPRA3 RMS jerk drops from `61.9` to `32.4`, duration from `2.528 s` to `2.252 s`, and solve time from `20.14 ms` to `8.55 ms`, at a cost of `4.39 mm` EEF deviation.
-- **Adding `smoothPath`.** This removes the sawtooth even for 2nd-order TOPPRA: RMS jerk goes from `142.5` to `48.2`.
+- **`col=0.005`.** Collapsing the tiny bends reduces this to 14 segments. TOPPRA3 RMS jerk drops from `58.7` to `30.2`, duration from `2.540 s` to `2.260 s`, and solve time from `19.84 ms` to `4.95 ms`, at a cost of `4.50 mm` EEF deviation.
+- **Adding `smoothPath`.** This removes the sawtooth even for 2nd-order TOPPRA: RMS jerk goes from `95.2` to `51.4`.
 
 This finding is why `vegam_moveit`'s default `collinear_tolerance` changed from `1e-6` to `0.005`. The aggressive `col=0.05` setting trades `26–44 mm` of EEF deviation for speed.
 
@@ -194,35 +194,35 @@ This finding is why `vegam_moveit`'s default `collinear_tolerance` changed from 
 
 ![Plan 4 TOPPRA 2nd-Order Before vs After Smoothing](results/plan4_smoothing_toppra.png)
 
-### Scenario 4 — OMPL RRTConnect around a central pillar (36 waypoints, `1.2213 rad` chord deviation)
+### Scenario 4 — OMPL RRTConnect around a central pillar (34 waypoints, `1.0426 rad` chord deviation)
 
 Source: `vegam_moveit/demo/plan_demo.py`, moving from `LEFT` to `RIGHT` around a `0.12 × 0.12 × 0.90 m` pillar at `(0.55, 0.0, 0.45)`. A clearance box inflated by 1 cm was used only to choose a non-grazing OMPL path (up to 15 seeds). All parameterizers and evaluators then ran on the unmodified scene.
 
 | Tier | Method | Duration (s) | Solve (ms) | dt min/max (ms) | Peak Acc % (rep/fd) | Peak Jerk fd (rad/s³) | RMS Jerk fd | Joint Dev (rad) | EEF Dev (mm) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.1 | TOTG (`tol=0.1, dt=0.1`) | 2.980 | 1.26 | 79.86/100.00 | 100.0% / 100.8% | 43.6 (15%) | 8.5 | 0.0088 | 0.67 |
-| 0.1 | TOTG (`tol=0.1, dt=0.004`) | 2.980 | 1.74 | 3.86/4.00 | 100.3% / **118.9%** | **1450.9 (484%)** | 45.3 | 0.0168 | 1.09 |
-| 0.1 | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 3.022 | 6.32 | 4.00/45.77 | **1462.5% / 1462.5%** | **11045.7 (3682%)** | **331.7** | 0.0168 | 1.09 |
-| 0.1 | vegam TOPPRA (`tol=0.1, col=0.05`) | 2.884 | 3.84 | 4.00/4.00 | 99.9% / 99.9% | 790.9 (264%) | 30.3 | 0.0738 | 11.54 |
-| 0.1 | vegam TOPPRA3 (`tol=0.1, col=0.05`) | **2.896** | 3.89 | 4.00/4.00 | 99.9% / 99.9% | **270.6 (90%)** | **15.0** | 0.0738 | 11.47 |
-| 0.1 | vegam TOPPRA3 (`tol=0.1, smooth=0.05`) | **2.880** | 15.14 | 4.00/4.00 | 99.9% / 99.8% | **298.2 (99%)** | 18.5 | 0.0738 | 33.57 |
-| 0.01 | TOTG (`tol=0.01, dt=0.004`) | 2.999 | 1.63 | 3.33/4.00 | 100.0% / **118.9%** | **1433.1 (478%)** | 45.1 | 0.0043 | 0.19 |
-| 0.01 | TOTG (`tol=0.01, dt=0.004`) + Ruckig | 3.042 | 6.23 | 4.00/45.94 | **1462.5% / 1462.5%** | **11045.7 (3682%)** | **330.6** | 0.0043 | 0.19 |
-| 0.01 | vegam TOPPRA3 (`tol=0.01, col=0.005`) | 3.016 | 4.28 | 4.00/4.00 | 99.8% / 99.8% | **270.3 (90%)** | **13.5** | 0.0074 | 0.36 |
-| 0.01 | vegam TOPPRA3 (`tol=0.01, smooth=0.005`) | 3.012 | 16.97 | 4.00/4.00 | 99.8% / 99.7% | **297.7 (99%)** | 19.7 | 0.0090 | 4.52 |
+| 0.1 | TOTG (`tol=0.1, dt=0.1`) | 3.457 | 1.53 | 57.46/100.00 | 100.0% / 100.4% | 67.9 (23%) | 10.2 | 0.0082 | 1.51 |
+| 0.1 | TOTG (`tol=0.1, dt=0.004`) | 3.457 | 2.16 | 1.46/4.00 | 100.1% / **114.3%** | **1697.7 (566%)** | 52.9 | 0.0143 | 3.17 |
+| 0.1 | TOTG (`tol=0.1, dt=0.004`) + Ruckig | 3.503 | 7.43 | 4.00/46.20 | **2142.0% / 2391.8%** | **19143.9 (6381%)** | **375.0** | 0.0143 | 3.17 |
+| 0.1 | vegam TOPPRA (`tol=0.1, col=0.05`) | 3.056 | 4.38 | 4.00/4.00 | 99.8% / 99.8% | 894.0 (298%) | 24.5 | 0.0685 | 50.59 |
+| 0.1 | vegam TOPPRA3 (`tol=0.1, col=0.05`) | **3.072** | 4.14 | 4.00/4.00 | 99.8% / 99.8% | **271.8 (91%)** | **11.5** | 0.0686 | 50.69 |
+| 0.1 | vegam TOPPRA3 (`tol=0.1, smooth=0.05`) | **3.024** | 9.84 | 4.00/4.00 | 99.8% / 99.7% | **279.9 (93%)** | **12.9** | 0.0714 | 46.77 |
+| 0.01 | TOTG (`tol=0.01, dt=0.004`) | 3.485 | 1.96 | 0.61/4.00 | 100.0% / **114.3%** | **1697.7 (566%)** | 52.1 | 0.0037 | 3.27 |
+| 0.01 | TOTG (`tol=0.01, dt=0.004`) + Ruckig | 3.530 | 7.17 | 4.00/45.29 | **1253.9% / 1253.9%** | **10818.3 (3606%)** | **228.3** | 0.0037 | 3.27 |
+| 0.01 | vegam TOPPRA3 (`tol=0.01, col=0.005`) | 3.316 | 4.99 | 4.00/4.00 | 99.9% / 99.9% | **272.1 (91%)** | **14.5** | 0.0103 | 10.09 |
+| 0.01 | vegam TOPPRA3 (`tol=0.01, smooth=0.005`) | 3.292 | 12.44 | 4.00/4.00 | 99.9% / 99.9% | **298.2 (99%)** | 17.1 | 0.0104 | 11.51 |
 
-At the `0.1 rad` budget, vegam TOPPRA3 is 3% faster than TOTG with 2.4×–3.0× lower RMS jerk. TOTG + Ruckig blows up to 1,462.5% acceleration and 3,682% jerk, with a `46 ms` interior gap, in both tiers. At `0.01 rad`, vegam is 0.6% slower than TOTG with 3.3× lower RMS jerk.
+At the `0.1 rad` budget, vegam TOPPRA3 is 11%–13% faster than TOTG with 4.1×–4.6× lower RMS jerk. TOTG + Ruckig blows up to 2,391.8% FD acceleration / 6,381% jerk at `0.1 rad` (and 1,253.9% acceleration / 3,606% jerk at `0.01 rad`), with a `45–46 ms` interior gap. At `0.01 rad`, vegam is 4.8%–5.5% faster than TOTG with 3.0×–3.6× lower RMS jerk.
 
 ![OMPL Pillar Avoidance Profiles (0.1 rad default tier)](results/ompl_pillar_profiles.png)
 
 ### Scenario 5 — 180° joint reversal (11 waypoints, `0.5 rad` excursion)
 
 - **All six TOTG and TOTG + Ruckig configurations:** `computeTimeStamps` returns `false`. TOTG cannot build a path through a 180° turn (`#2600`).
-- **vegam TOPPRA3 (`tol=0.1, col=0.05`):** `1.324 s`, 99.9% acc, `298.1 rad/s³` (99%) peak jerk, `21.5` RMS jerk.
+- **vegam TOPPRA3 (`tol=0.1, col=0.05`):** `1.324 s`, 99.8% acc, `297.8 rad/s³` (99%) peak jerk, `23.2` RMS jerk.
 - **vegam TOPPRA3 (`tol=0.01, col=0.005`):** `1.464 s`, 99.9% acc, `291.1 rad/s³` (97%) peak jerk, `20.4` RMS jerk.
 
 ### Additional notes
-- **Why TOTG at `dt=0.1` looks smooth.** Finite differences over 100 ms (25× coarser than a 250 Hz controller) alias the acceleration kinks down to `10.6–68.1 rad/s³`. At 4 ms the real spikes appear: `1061.6–1450.9 rad/s³`. This is consistent with the vibration reported in `#3694`.
+- **Why TOTG at `dt=0.1` looks smooth.** Finite differences over 100 ms (25× coarser than a 250 Hz controller) alias the acceleration kinks down to `10.6–68.1 rad/s³`. At 4 ms the real spikes appear: `1061.7–1697.7 rad/s³`. This is consistent with the vibration reported in `#3694`.
 - **`mitigate_overshoot = true` (not part of the reproducible set).** In a separate diagnostic run, Ruckig with `mitigate_overshoot = true` repeatedly stretched only the failing segment by `1.1^n`, up to 54.8× its original `dt`. It logged an error and still returned `true`.
 
 ---
@@ -285,7 +285,7 @@ cd vegam_moveit
 ```
 
 The script does the following:
-1. Fetches `vegam v0.0.3`.
+1. Fetches `vegam v0.0.4`.
 2. Builds `vegam`, `vegam_moveit` and the standalone `vegam_moveit_comparison` package on `ros:jazzy`.
 3. Runs all 15 methods × 5 scenarios offline (`--network none`).
 4. Writes the results to `comparison/results/`:
