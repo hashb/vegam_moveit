@@ -1,12 +1,5 @@
 # RViz layout for the vegam_moveit demo recording (generated from the Panda moveit.rviz).
-Panels:
-- Class: rviz_common/Displays
-  Help Height: 78
-  Name: Displays
-  Property Tree Widget:
-    Expanded: null
-    Splitter Ratio: 0.5
-  Tree Height: 180
+Panels: []
 Visualization Manager:
   Class: ''
   Displays:
@@ -29,9 +22,9 @@ Visualization Manager:
     Reference Frame: <Fixed Frame>
     Value: true
   - Class: moveit_rviz_plugin/Trajectory
-    Color Enabled: true
-    Enabled: true
-    Interrupt Display: true
+    Color Enabled: false
+    Enabled: false
+    Interrupt Display: false
     Links:
       All Links Enabled: true
       Expand Joint Details: false
@@ -99,17 +92,17 @@ Visualization Manager:
         Value: true
     Loop Animation: false
     Name: Planned path (Vegam)
-    Robot Alpha: 0.22
-    Robot Color: 110; 150; 255
+    Robot Alpha: 0.5
+    Robot Color: 150; 50; 150
     Robot Description: robot_description
     Show Robot Collision: false
-    Show Robot Visual: true
-    Show Trail: true
-    State Display Time: REALTIME
-    Trail Step Size: 45
+    Show Robot Visual: false
+    Show Trail: false
+    State Display Time: 0.05 s
+    Trail Step Size: 1
     Trajectory Topic: /display_planned_path
     Use Sim Time: false
-    Value: true
+    Value: false
   - Acceleration_Scaling_Factor: 1.0
     Class: moveit_rviz_plugin/MotionPlanning
     Enabled: true
@@ -310,6 +303,17 @@ Visualization Manager:
       Show Robot Visual: true
     Value: true
     Velocity_Scaling_Factor: 1.0
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: End-effector path
+    Namespaces: {}
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /ee_path
+    Value: true
   Enabled: true
   Global Options:
     Background Color: 38; 40; 46
@@ -328,16 +332,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 2.0
+      Distance: 2.25
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 0.25
+        X: 0.22
         Y: 0.0
-        Z: 0.38
+        Z: 0.4
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
@@ -349,12 +353,8 @@ Visualization Manager:
       Yaw: 0.6
     Saved: null
 Window Geometry:
-  Displays:
-    collapsed: false
-  MotionPlanning:
-    collapsed: false
   Height: 900
-  Width: 1600
+  Width: 940
   X: 0
   Y: 0
   Hide Left Dock: true

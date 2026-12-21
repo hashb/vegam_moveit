@@ -7,7 +7,7 @@ python3 - <<'PY'
 import json
 import os
 moves = json.load(open("trajectories.json"))
-trim = max(0.0, moves[0]["wall_start"] - 2.0)
+trim = max(0.0, moves[0]["wall_start"] - 0.8)
 font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 
@@ -17,15 +17,15 @@ def write_text(path, text):
     open(path, "w", encoding="utf-8").write(text + " " * (len(text.encode()) - len(text)))
 
 
-filters = [f"drawtext=fontfile={font}:textfile=/out/title.txt:x=24:y=h-84:fontsize=26:"
-           "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12"]
+filters = [f"drawtext=fontfile={font}:textfile=/out/title.txt:x=20:y=h-76:fontsize=20:"
+           "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=10"]
 write_text("title.txt", "MoveIt 2 Jazzy  ·  OMPL RRTConnect  →  vegam_moveit (jerk-limited)")
 for i, m in enumerate(moves):
     a = m["wall_start"] - trim
     b = (moves[i + 1]["wall_start"] - trim) if i + 1 < len(moves) else a + 99
     write_text(f"cap{i}.txt", f"{m['name']}   {m['t'][-1]:.2f} s")
-    filters.append(f"drawtext=fontfile={font}:textfile=/out/cap{i}.txt:x=24:y=86:fontsize=32:"
-                   f"fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:"
+    filters.append(f"drawtext=fontfile={font}:textfile=/out/cap{i}.txt:x=20:y=84:fontsize=26:"
+                   f"fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=10:"
                    f"enable='between(t,{a:.2f},{b:.2f})'")
 open("filters.txt", "w").write(",".join(filters + ["scale=1280:-2"]))
 open("trim.txt", "w").write(f"{trim:.2f}")
@@ -60,6 +60,6 @@ for m in moves:
 json.dump(slim, open("/site/trajectories.json", "w"), separators=(",", ":"), ensure_ascii=False)
 PY
 ffmpeg -y -loglevel error -ss "$(cat trim.txt)" -i demo_raw.mp4 -filter_script:v filters.txt \
-  -r 30 -c:v libx264 -preset slow -crf 27 -pix_fmt yuv420p -movflags +faststart -an /site/demo.mp4
+  -r 30 -c:v libx264 -preset slow -crf 23 -pix_fmt yuv420p -movflags +faststart -an /site/demo.mp4
 ffmpeg -y -loglevel error -ss "${POSTER_AT:-6.3}" -i /site/demo.mp4 -frames:v 1 -q:v 3 /site/demo-poster.jpg
 ls -la /site

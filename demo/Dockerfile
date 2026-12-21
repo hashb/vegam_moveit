@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libeigen3-dev \
       xvfb ffmpeg x11-utils xdotool \
       libgl1-mesa-dri mesa-utils fonts-dejavu-core \
+      python3-matplotlib python3-numpy python3-pyqt5 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /ws
